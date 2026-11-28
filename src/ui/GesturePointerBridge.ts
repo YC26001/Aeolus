@@ -10,6 +10,8 @@ import type { HandCursor, Point } from '../core/types';
 export const GESTURE_ATTR = 'data-gesture';
 export const GESTURE_SLIDER_ATTR = 'data-gesture-slider';
 export const GESTURE_SNAP_ATTR = 'data-gesture-snap';
+/** 停留目標可自訂停留時間（毫秒），未指定時使用 options.dwellMs。 */
+export const GESTURE_DWELL_MS_ATTR = 'data-gesture-dwell-ms';
 /** 游標懸停時加在元素上的屬性（供 CSS 顯示高亮）。 */
 export const GESTURE_HOVER_ATTR = 'data-gesture-hover';
 /** 停留進度（0~1）以 CSS 變數寫在元素上，供進度環使用。 */
@@ -269,7 +271,9 @@ export class GesturePointerBridge {
     this.dwell ??= { element: candidate, startMs: nowMs, fired: false };
     if (this.dwell.fired) return;
 
-    const progress = clamp((nowMs - this.dwell.startMs) / this.options.dwellMs, 0, 1);
+    const customMs = Number(candidate.getAttribute(GESTURE_DWELL_MS_ATTR));
+    const dwellMs = customMs > 0 ? customMs : this.options.dwellMs;
+    const progress = clamp((nowMs - this.dwell.startMs) / dwellMs, 0, 1);
     candidate.style.setProperty(GESTURE_PROGRESS_VAR, progress.toFixed(3));
     if (progress >= 1) {
       this.dwell.fired = true;

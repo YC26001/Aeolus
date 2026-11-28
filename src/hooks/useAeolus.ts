@@ -98,6 +98,8 @@ export const useAeolus = () => {
   const [showSkeleton, setShowSkeleton] = useState(true);
   const [isPanelOpen, setPanelOpen] = useState(false);
   const [stringCount, setStringCount] = useState(0);
+  /** 鎖定時只能撥弦；預設解開，第一次使用才能建立琴弦。 */
+  const [isEditLocked, setEditLocked] = useState(false);
 
   // 只讀取初始值建立控制器；之後的變更由下方各自的 effect 同步。
   const initialSettings = useRef({ scaleId, volume, showSkeleton, pluckReach, calibration });
@@ -200,6 +202,12 @@ export const useAeolus = () => {
     controllerRef.current?.setDepthCalibration(calibration);
   }, [calibration]);
 
+  useEffect(() => {
+    controllerRef.current?.setEditLocked(isEditLocked);
+  }, [isEditLocked]);
+
+  const toggleEditLock = useCallback(() => setEditLocked((locked) => !locked), []);
+
   /** 以目前手的位置設定近點或遠點；結果不合理時保留原值並提示。 */
   const calibrate = useCallback(
     (which: 'near' | 'far') => {
@@ -273,6 +281,8 @@ export const useAeolus = () => {
     error,
     start,
     stringCount,
+    isEditLocked,
+    toggleEditLock,
     settings: {
       stringCount,
       clearStrings,

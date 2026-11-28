@@ -62,6 +62,8 @@ export const AeolusStage = ({
               <dd>單手捏住琴弦拖動後放開</dd>
               <dt className="text-slate-300">刪除</dt>
               <dd>食指、中指、無名指併攏，小指彎起，劃過琴弦</dd>
+              <dt className="text-slate-300">鎖定</dt>
+              <dd>手停在左上角鎖頭 1.5 秒切換，鎖起時只能撥弦</dd>
               <dt className="text-slate-300">設定</dt>
               <dd>手停在右上角按鈕 2 秒開啟或關閉，設定中捏合即點擊</dd>
             </dl>

@@ -7,7 +7,7 @@ import {
   VOLUME_SLIDER_ID,
   type AeolusSettings,
 } from '../hooks/useAeolus';
-import { GESTURE_PROGRESS_VAR } from '../ui/GesturePointerBridge';
+import { DwellButton, GESTURE_HOVER } from './DwellButton';
 
 interface ControlPanelProps {
   settings: AeolusSettings;
@@ -16,11 +16,6 @@ interface ControlPanelProps {
 const SLIDER_STEP = 0.01;
 const PERCENT = 100;
 const MS_PER_SECOND = 1000;
-const RING_RADIUS = 30;
-const RING_CIRCUMFERENCE = 2 * Math.PI * RING_RADIUS;
-
-/** 手勢懸停時的高亮（由 GesturePointerBridge 加上 data-gesture-hover）。 */
-const GESTURE_HOVER = 'data-[gesture-hover]:ring-4 data-[gesture-hover]:ring-sky-300/80';
 
 /** 大尺寸、適合手勢點擊的按鈕。 */
 const BIG_BUTTON =
@@ -215,25 +210,6 @@ const CloseIcon = () => (
   </svg>
 );
 
-/** 停留進度環：stroke-dashoffset 直接讀取 bridge 寫入的 CSS 變數，不經 React 重繪。 */
-const DwellRing = () => (
-  <svg viewBox="0 0 68 68" className="pointer-events-none absolute inset-0 h-full w-full -rotate-90" aria-hidden="true">
-    <circle
-      cx="34"
-      cy="34"
-      r={RING_RADIUS}
-      fill="none"
-      stroke="rgb(125 211 252)"
-      strokeWidth={4}
-      strokeLinecap="round"
-      style={{
-        strokeDasharray: RING_CIRCUMFERENCE,
-        strokeDashoffset: `calc(${RING_CIRCUMFERENCE}px * (1 - var(${GESTURE_PROGRESS_VAR}, 0)))`,
-      }}
-    />
-  </svg>
-);
-
 /**
  * 設定（手機與桌機一致）：
  * - 右上角開關按鈕：游標吸附後停留即開／關（也可直接點擊）。
@@ -273,18 +249,16 @@ export const ControlPanel = ({ settings }: ControlPanelProps) => {
         </div>
       </div>
 
-      {/* 設定開關：68x68，位於設定面板之上，開與關都以停留觸發 */}
-      <button
-        type="button"
-        data-gesture="dwell"
-        onClick={() => setPanelOpen(!isPanelOpen)}
-        aria-label={isPanelOpen ? '關閉設定' : '開啟設定'}
-        aria-expanded={isPanelOpen}
-        className={`absolute top-[max(1rem,env(safe-area-inset-top))] right-4 z-[45] flex h-[4.25rem] w-[4.25rem] items-center justify-center rounded-full border border-white/15 bg-slate-950/60 text-sky-100 shadow-[0_0_24px_-4px_rgba(56,189,248,0.6)] backdrop-blur-xl transition active:scale-95 sm:right-8 ${GESTURE_HOVER}`}
+      {/* 設定開關：位於設定面板之上，開與關都以停留觸發 */}
+      <DwellButton
+        dwellMs={DWELL_MS}
+        label={isPanelOpen ? '關閉設定' : '開啟設定'}
+        expanded={isPanelOpen}
+        onActivate={() => setPanelOpen(!isPanelOpen)}
+        className="top-[max(1rem,env(safe-area-inset-top))] right-4 z-[45] border-white/15 bg-slate-950/60 text-sky-100 shadow-[0_0_24px_-4px_rgba(56,189,248,0.6)] sm:right-8"
       >
-        <DwellRing />
         {isPanelOpen ? <CloseIcon /> : <GearIcon />}
-      </button>
+      </DwellButton>
     </>
   );
 };

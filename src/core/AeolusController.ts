@@ -86,6 +86,7 @@ const clamp = (value: number, min: number, max: number): number => Math.min(max,
  * 演奏模式（play）：
  *   雙手捏合拉開放開 → 建立琴弦；食指劃過（距離內）→ 撥奏；
  *   單手捏住琴弦拖動 → 移動；三指併攏劃過 → 刪除。
+ *   鎖定時（editLocked）只保留撥奏。
  * 選單模式（menu，設定開啟）：
  *   不操作琴弦，手勢只透過 onCursors 操作介面（游標放大移動範圍）。
  */
@@ -93,6 +94,8 @@ export class AeolusController {
   private strings: VirtualString[] = [];
   private scale: Scale;
   private mode: InteractionMode = 'play';
+  /** 鎖定時只能撥弦，不能建立、移動、刪除琴弦。 */
+  private editLocked = false;
   private readonly previousTips = new Map<string, Point>();
   private readonly previousErasePoints = new Map<string, { point: Point; timeMs: number }>();
   private readonly pinchDetector = new PinchDetector();
@@ -170,6 +173,16 @@ export class AeolusController {
     this.resetPlayState();
     // 放大倍率改變，游標座標系不同，重新開始濾波避免滑動。
     this.cursorSmoother.reset();
+  }
+
+  /**
+   * 鎖定琴弦：鎖起後只能撥弦；進行中的拉弦預覽與抓取會被取消（抓住的琴弦彈回原位）。
+   * 三指併攏的手在鎖定時視為一般指向的手，仍可撥弦。
+   */
+  setEditLocked(locked: boolean): void {
+    if (locked === this.editLocked) return;
+    this.editLocked = locked;
+    this.resetPlayState();
   }
 
   /** 撥弦距離：0 = 手要靠近到近點才會撥響，1 = 不限制。換算為遠近度門檻 1 - reach。 */
@@ -268,10 +281,12 @@ export class AeolusController {
     this.reportNearness();
 
     if (this.mode === 'play') {
-      this.updateGrab(nowMs);
-      if (!this.grab.isActive) this.updateDraft(nowMs);
+      if (!this.editLocked) {
+        this.updateGrab(nowMs);
+        if (!this.grab.isActive) this.updateDraft(nowMs);
+        this.detectErase(nowMs);
+      }
       this.detectPlucks(elapsedMs, nowMs);
-      this.detectErase(nowMs);
     }
     this.rememberPinches();
 
@@ -309,7 +324,7 @@ export class AeolusController {
     if (pinch?.isPinching) {
       mode = 'pinch';
       cursor = pinch.point;
-    } else if (eraser?.isActive) {
+    } else if (eraser?.isActive && !this.editLocked) {
       mode = 'erase';
       cursor = eraser.point;
     }
