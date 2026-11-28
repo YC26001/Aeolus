@@ -28,12 +28,6 @@ const midiToName = (midi: number): string => {
   return `${NOTE_NAMES[midi % SEMITONES_PER_OCTAVE]}${octave}`;
 };
 
-/** 頻率轉最接近的音名（例如 440 → A4）。 */
-export const frequencyToNoteName = (frequency: number): string =>
-  midiToName(
-    Math.round(A4_MIDI + SEMITONES_PER_OCTAVE * Math.log2(frequency / A4_FREQUENCY)),
-  );
-
 /** 依根音與音程（半音數）產生音符列表。 */
 const buildScale = (rootMidi: number, intervals: readonly number[]): Note[] =>
   intervals.map((interval) => {

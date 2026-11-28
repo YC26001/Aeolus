@@ -3,7 +3,8 @@ import { ControlPanel } from './components/ControlPanel';
 import { useAeolus } from './hooks/useAeolus';
 
 const App = () => {
-  const { refs, status, error, start, settings } = useAeolus();
+  const { refs, status, error, start, stringCount, settings } = useAeolus();
+  const showHint = status === 'running' && stringCount === 0;
 
   return (
     <main className="relative h-[100dvh] w-full overflow-hidden bg-[#05070d] text-slate-100 select-none">
@@ -15,6 +16,11 @@ const App = () => {
         error={error}
         onStart={start}
       />
+      {showHint && (
+        <p className="pointer-events-none absolute inset-x-4 top-[max(1rem,env(safe-area-inset-top))] z-20 mx-auto w-fit rounded-full border border-white/10 bg-slate-950/60 px-4 py-2 text-center text-sm text-slate-200 backdrop-blur-md">
+          🤏 雙手捏合、拉開、放開，建立第一條琴弦
+        </p>
+      )}
       {status === 'running' && <ControlPanel settings={settings} />}
     </main>
   );

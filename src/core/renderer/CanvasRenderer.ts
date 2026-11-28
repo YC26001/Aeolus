@@ -1,8 +1,8 @@
 import { HAND_CONNECTIONS, INDEX_FINGER_TIP } from '../constants/landmarks';
 import type { IRenderer } from '../interfaces/IRenderer';
 import type {
+  DraftVisual,
   NormalizedPoint,
-  PinchStringVisual,
   Point,
   ProjectedHand,
   Scene,
@@ -67,45 +67,52 @@ export const projectNormalizedPoint = (
 const THEME = {
   background: '#05070d',
   videoDimming: 'rgba(5, 7, 13, 0.45)',
-  stringIdle: 'rgba(148, 197, 255, 0.55)',
-  stringActive: 'rgba(125, 211, 252, 1)',
-  stringGlow: 'rgba(56, 189, 248, 0.9)',
-  label: 'rgba(186, 230, 253, 0.7)',
+  label: 'rgba(226, 240, 255, 0.85)',
+  draftInvalid: 'rgba(148, 163, 184, 0.6)',
   skeletonLine: 'rgba(167, 139, 250, 0.85)',
   skeletonJoint: 'rgba(237, 233, 254, 0.95)',
   fingertip: '#f43f5e',
   fingertipGlow: 'rgba(244, 63, 94, 0.9)',
 } as const;
 
-const STRING_WIDTH = 1.5;
+/** 琴弦顏色依音高由天藍（低音）漸變到桃紅（高音）。 */
+const HUE_LOW = 199;
+const HUE_HIGH = 322;
+const IDLE_ALPHA = 0.75;
+
+const STRING_WIDTH = 2;
 const STRING_ACTIVE_EXTRA_WIDTH = 1.5;
-const STRING_GLOW_BASE = 4;
+const STRING_GLOW_BASE = 6;
 const STRING_GLOW_ACTIVE = 22;
-/** 二次貝茲曲線中點位移為控制點偏移的一半，因此乘 2 讓峰值等於物理位移。 */
+const ANCHOR_RADIUS = 3.5;
+/** 二次貝茲曲線中點位移為控制點偏移的一半，因此乘 2 讓峰值接近物理位移。 */
 const BEZIER_PEAK_COMPENSATION = 2;
-const LABEL_FONT = '500 11px ui-sans-serif, system-ui, sans-serif';
-const LABEL_BOTTOM_MARGIN = 14;
+const LABEL_FONT = '600 12px ui-sans-serif, system-ui, sans-serif';
+const LABEL_OFFSET = 16;
+
+const DRAFT_LINE_WIDTH = 2;
+const DRAFT_DASH = [10, 8];
+const DRAFT_GLOW = 16;
+const DRAFT_ANCHOR_RADIUS = 8;
+
 const SKELETON_LINE_WIDTH = 2.5;
 const JOINT_RADIUS = 3;
 const FINGERTIP_RADIUS = 9;
 const FINGERTIP_GLOW = 24;
 const FULL_CIRCLE = Math.PI * 2;
 
-/** 拉弦顏色依張力由天藍（低音）漸變到桃紅（高音）。 */
-const PINCH_HUE_LOW = 199;
-const PINCH_HUE_HIGH = 322;
-const PINCH_LINE_WIDTH = 3;
-const PINCH_GLOW = 28;
-const PINCH_ANCHOR_RADIUS = 7;
-const PINCH_LABEL_FONT = '600 13px ui-sans-serif, system-ui, sans-serif';
-const PINCH_LABEL_OFFSET = 22;
-
-const pinchColor = (tension: number, alpha: number): string => {
-  const hue = PINCH_HUE_LOW + (PINCH_HUE_HIGH - PINCH_HUE_LOW) * tension;
+const pitchColor = (pitch: number, alpha: number): string => {
+  const hue = HUE_LOW + (HUE_HIGH - HUE_LOW) * pitch;
   return `hsla(${hue.toFixed(0)}, 95%, 68%, ${alpha.toFixed(3)})`;
 };
 
-/** 只負責繪製：cover 裁切、鏡像、琴弦、骨架。 */
+/** 線段 a→b 的單位法向量。 */
+const unitNormal = (a: Point, b: Point): Point => {
+  const length = Math.max(Math.hypot(b.x - a.x, b.y - a.y), 1);
+  return { x: -(b.y - a.y) / length, y: (b.x - a.x) / length };
+};
+
+/** 只負責繪製：cover 裁切、鏡像、琴弦、拉弦預覽、骨架。 */
 export class CanvasRenderer implements IRenderer {
   private readonly ctx: CanvasRenderingContext2D;
   private size: Size = { width: 0, height: 0 };
@@ -152,7 +159,7 @@ export class CanvasRenderer implements IRenderer {
     if (scene.video) this.drawVideo(scene.video);
 
     for (const string of scene.strings) this.drawString(string);
-    if (scene.pinchString) this.drawPinchString(scene.pinchString);
+    if (scene.draft) this.drawDraft(scene.draft);
 
     for (const hand of scene.hands) {
       if (scene.showSkeleton) this.drawSkeleton(hand);
@@ -188,75 +195,89 @@ export class CanvasRenderer implements IRenderer {
     ctx.fillRect(0, 0, width, height);
   }
 
+  /**
+   * 以二次貝茲曲線繪製震動中的琴弦：
+   * 控制點 = 撥弦位置 + 法向量 × 位移，產生垂直於弦方向的彎曲。
+   */
   private drawString(string: StringVisual): void {
     const { ctx } = this;
-    const { height } = this.size;
+    const { a, b, pitch } = string;
     const energy = Math.min(1, string.energy);
+    const normal = unitNormal(a, b);
+    const offset = string.displacement * BEZIER_PEAK_COMPENSATION;
+    const pluck: Point = {
+      x: a.x + (b.x - a.x) * string.pluckRatio,
+      y: a.y + (b.y - a.y) * string.pluckRatio,
+    };
+    const color = pitchColor(pitch, IDLE_ALPHA + (1 - IDLE_ALPHA) * energy);
 
     ctx.save();
     ctx.lineCap = 'round';
     ctx.lineWidth = STRING_WIDTH + STRING_ACTIVE_EXTRA_WIDTH * energy;
-    ctx.strokeStyle = energy > 0 ? THEME.stringActive : THEME.stringIdle;
-    ctx.shadowColor = THEME.stringGlow;
+    ctx.strokeStyle = color;
+    ctx.shadowColor = color;
     ctx.shadowBlur = STRING_GLOW_BASE + STRING_GLOW_ACTIVE * energy;
-
     ctx.beginPath();
-    ctx.moveTo(string.x, 0);
-    ctx.quadraticCurveTo(
-      string.x + string.displacement * BEZIER_PEAK_COMPENSATION,
-      string.pluckRatio * height,
-      string.x,
-      height,
-    );
+    ctx.moveTo(a.x, a.y);
+    ctx.quadraticCurveTo(pluck.x + normal.x * offset, pluck.y + normal.y * offset, b.x, b.y);
     ctx.stroke();
 
+    ctx.fillStyle = color;
+    for (const anchor of [a, b]) {
+      ctx.beginPath();
+      ctx.arc(anchor.x, anchor.y, ANCHOR_RADIUS, 0, FULL_CIRCLE);
+      ctx.fill();
+    }
+
     ctx.shadowBlur = 0;
-    ctx.fillStyle = THEME.label;
-    ctx.font = LABEL_FONT;
-    ctx.textAlign = 'center';
-    ctx.fillText(string.label, string.x, height - LABEL_BOTTOM_MARGIN);
+    this.drawLabel(string.label, a, b, normal);
     ctx.restore();
   }
 
-  /**
-   * 以二次貝茲曲線繪製兩捏合點之間的琴弦，
-   * 控制點 = 中點 + 法向量 × 位移，產生垂直於弦方向的震動。
-   */
-  private drawPinchString(pinch: PinchStringVisual): void {
+  /** 拉弦預覽：虛線 + 捏合點 + 即將產生的音名；長度不足時呈灰色。 */
+  private drawDraft(draft: DraftVisual): void {
     const { ctx } = this;
-    const { a, b, tension } = pinch;
-    const alpha = Math.min(1, pinch.energy);
-    const length = Math.max(Math.hypot(b.x - a.x, b.y - a.y), 1);
-    const normalX = -(b.y - a.y) / length;
-    const normalY = (b.x - a.x) / length;
-    const offset = pinch.displacement * BEZIER_PEAK_COMPENSATION;
-    const mid: Point = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
+    const { a, b } = draft;
+    const color = draft.valid ? pitchColor(draft.pitch, 1) : THEME.draftInvalid;
 
     ctx.save();
     ctx.lineCap = 'round';
-    ctx.lineWidth = PINCH_LINE_WIDTH;
-    ctx.strokeStyle = pinchColor(tension, alpha);
-    ctx.shadowColor = pinchColor(tension, alpha);
-    ctx.shadowBlur = PINCH_GLOW * alpha;
+    ctx.lineWidth = DRAFT_LINE_WIDTH;
+    ctx.setLineDash(DRAFT_DASH);
+    ctx.strokeStyle = color;
+    ctx.shadowColor = color;
+    ctx.shadowBlur = draft.valid ? DRAFT_GLOW : 0;
     ctx.beginPath();
     ctx.moveTo(a.x, a.y);
-    ctx.quadraticCurveTo(mid.x + normalX * offset, mid.y + normalY * offset, b.x, b.y);
+    ctx.lineTo(b.x, b.y);
     ctx.stroke();
+    ctx.setLineDash([]);
 
-    if (pinch.held) {
-      ctx.fillStyle = pinchColor(tension, 1);
-      for (const anchor of [a, b]) {
-        ctx.beginPath();
-        ctx.arc(anchor.x, anchor.y, PINCH_ANCHOR_RADIUS, 0, FULL_CIRCLE);
-        ctx.fill();
-      }
-      ctx.shadowBlur = 0;
-      ctx.fillStyle = THEME.label;
-      ctx.font = PINCH_LABEL_FONT;
-      ctx.textAlign = 'center';
-      ctx.fillText(pinch.label, mid.x, mid.y - PINCH_LABEL_OFFSET);
+    ctx.fillStyle = color;
+    for (const anchor of [a, b]) {
+      ctx.beginPath();
+      ctx.arc(anchor.x, anchor.y, DRAFT_ANCHOR_RADIUS, 0, FULL_CIRCLE);
+      ctx.fill();
     }
+
+    ctx.shadowBlur = 0;
+    if (draft.valid) this.drawLabel(draft.label, a, b, unitNormal(a, b));
     ctx.restore();
+  }
+
+  /** 在弦中點、沿法向量偏移處標示音名（偏向畫面上方）。 */
+  private drawLabel(text: string, a: Point, b: Point, normal: Point): void {
+    const { ctx } = this;
+    const side = normal.y > 0 ? -1 : 1;
+    ctx.fillStyle = THEME.label;
+    ctx.font = LABEL_FONT;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(
+      text,
+      (a.x + b.x) / 2 + normal.x * LABEL_OFFSET * side,
+      (a.y + b.y) / 2 + normal.y * LABEL_OFFSET * side,
+    );
   }
 
   private drawSkeleton(hand: ProjectedHand): void {

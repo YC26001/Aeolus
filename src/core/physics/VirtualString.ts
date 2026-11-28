@@ -1,5 +1,5 @@
 import type { Note } from '../constants/scales';
-import type { StringVisual } from '../types';
+import type { NormalizedPoint, Point, Size, StringVisual } from '../types';
 
 /** 琴弦物理參數。可由外部注入以調整手感。 */
 export interface StringPhysicsConfig {
@@ -29,8 +29,7 @@ export const DEFAULT_STRING_PHYSICS: StringPhysicsConfig = {
 const MIN_AMPLITUDE = 0.05;
 const MS_PER_SECOND = 1000;
 const MIN_PLUCK_AMPLITUDE_RATIO = 0.25;
-const MIN_PLUCK_RATIO = 0.05;
-const MAX_PLUCK_RATIO = 0.95;
+const CENTER_RATIO = 0.5;
 
 export interface PluckEvent {
   readonly note: Note;
@@ -41,63 +40,85 @@ export interface PluckEvent {
 const clamp = (value: number, min: number, max: number): number =>
   Math.min(max, Math.max(min, value));
 
+/** 2D 外積 (b - a) × (p - a)，正負號代表 p 在線段 ab 的哪一側。 */
+const cross = (a: Point, b: Point, p: Point): number =>
+  (b.x - a.x) * (p.y - a.y) - (b.y - a.y) * (p.x - a.x);
+
 /**
- * 單根虛擬琴弦：以「畫布寬度百分比」定位（不寫死像素），
- * 負責手指穿越判定與阻尼震動計算。
+ * 單根虛擬琴弦：任意角度的線段。端點以「畫布寬高比例」儲存（不寫死像素），
+ * 畫布縮放或旋轉後仍落在相對位置。負責穿越判定與阻尼震動計算。
  */
 export class VirtualString {
   private amplitude = 0;
   private phase = 0;
   private direction = 1;
-  private pluckRatio = 0.5;
-  private lastTriggerMs = Number.NEGATIVE_INFINITY;
+  private pluckRatio = CENTER_RATIO;
+  /** 在此時間之前忽略撥弦（冷卻／剛建立時的保護）。 */
+  private ignoreUntilMs = Number.NEGATIVE_INFINITY;
 
   constructor(
     readonly note: Note,
-    /** 0~1，琴弦在畫布寬度上的相對位置。 */
-    readonly xRatio: number,
+    /** 端點 A（0~1，相對於畫布寬高）。 */
+    private readonly start: NormalizedPoint,
+    /** 端點 B（0~1，相對於畫布寬高）。 */
+    private readonly end: NormalizedPoint,
+    /** 0~1，音高在音階中的相對位置。 */
+    private readonly pitch: number,
     private readonly physics: StringPhysicsConfig = DEFAULT_STRING_PHYSICS,
   ) {}
 
-  getX(canvasWidth: number): number {
-    return this.xRatio * canvasWidth;
+  getEndpoints(canvas: Size): { a: Point; b: Point } {
+    return {
+      a: { x: this.start.x * canvas.width, y: this.start.y * canvas.height },
+      b: { x: this.end.x * canvas.width, y: this.end.y * canvas.height },
+    };
+  }
+
+  /** 直接激發震動（例如建立琴弦當下），並在 guardMs 內忽略撥弦。 */
+  excite(velocity: number, nowMs: number, guardMs: number): void {
+    this.amplitude = this.physics.maxAmplitude * clamp(velocity, MIN_PLUCK_AMPLITUDE_RATIO, 1);
+    this.phase = 0;
+    this.direction = 1;
+    this.pluckRatio = CENTER_RATIO;
+    this.ignoreUntilMs = nowMs + guardMs;
   }
 
   /**
-   * 判斷指尖在兩幀之間是否左右穿越此弦。
-   * 以線段兩端點相對於弦的位置正負號判定，因此快速揮動跳過弦也能偵測到。
+   * 判斷指尖從 previous 移到 current 的軌跡是否穿越此弦（線段相交）。
+   * 以兩組外積正負號判定，因此快速揮動跳過弦也能偵測到。
    */
   tryPluck(
-    previousX: number,
-    currentX: number,
-    currentY: number,
-    canvas: { width: number; height: number },
+    previous: Point,
+    current: Point,
+    canvas: Size,
     elapsedMs: number,
     nowMs: number,
   ): PluckEvent | null {
-    const stringX = this.getX(canvas.width);
-    const before = previousX - stringX;
-    const after = currentX - stringX;
-    const crossed = before !== 0 && (before < 0) !== (after < 0);
-    if (!crossed) return null;
-    if (nowMs - this.lastTriggerMs < this.physics.retriggerCooldownMs) return null;
-    this.lastTriggerMs = nowMs;
+    if (nowMs < this.ignoreUntilMs) return null;
+    const { a, b } = this.getEndpoints(canvas);
+
+    const sideBefore = cross(a, b, previous);
+    const sideAfter = cross(a, b, current);
+    if (sideBefore === 0 || sideBefore > 0 === sideAfter > 0) return null;
+
+    const endA = cross(previous, current, a);
+    const endB = cross(previous, current, b);
+    if (endA > 0 === endB > 0) return null;
+
+    this.ignoreUntilMs = nowMs + this.physics.retriggerCooldownMs;
 
     const seconds = Math.max(elapsedMs, 1) / MS_PER_SECOND;
-    const speed = Math.abs(currentX - previousX) / seconds;
+    const speed = Math.hypot(current.x - previous.x, current.y - previous.y) / seconds;
 
     this.amplitude = clamp(
       speed * this.physics.speedToAmplitude,
       this.physics.maxAmplitude * MIN_PLUCK_AMPLITUDE_RATIO,
       this.physics.maxAmplitude,
     );
-    this.direction = Math.sign(after) || 1;
+    this.direction = Math.sign(sideAfter) || 1;
     this.phase = 0;
-    this.pluckRatio = clamp(
-      currentY / Math.max(canvas.height, 1),
-      MIN_PLUCK_RATIO,
-      MAX_PLUCK_RATIO,
-    );
+    // 交點在 a→b 上的參數 t：外積對 t 線性，解 endA + t(endB - endA) = 0。
+    this.pluckRatio = clamp(endA / (endA - endB), 0, 1);
 
     return {
       note: this.note,
@@ -118,12 +139,13 @@ export class VirtualString {
     return this.direction * this.amplitude * Math.cos(this.phase);
   }
 
-  toVisual(canvasWidth: number): StringVisual {
+  toVisual(canvas: Size): StringVisual {
     return {
-      x: this.getX(canvasWidth),
+      ...this.getEndpoints(canvas),
       displacement: this.displacement,
       pluckRatio: this.pluckRatio,
       energy: this.amplitude / this.physics.maxAmplitude,
+      pitch: this.pitch,
       label: this.note.name,
     };
   }

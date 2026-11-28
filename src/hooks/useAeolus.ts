@@ -32,6 +32,7 @@ export const useAeolus = () => {
   const [volume, setVolume] = useState(DEFAULT_VOLUME);
   const [showSkeleton, setShowSkeleton] = useState(true);
   const [isPanelOpen, setPanelOpen] = useState(false);
+  const [stringCount, setStringCount] = useState(0);
 
   // 只讀取初始值建立控制器；之後的變更由下方各自的 effect 同步。
   const initialSettings = useRef({ scaleId, volume, showSkeleton });
@@ -43,16 +44,15 @@ export const useAeolus = () => {
     if (!stage || !canvas) return;
 
     const settings = initialSettings.current;
-    const synth = new WebAudioSynth();
     const controller = new AeolusController(
       {
         tracker: new MediaPipeTracker(),
-        audio: synth,
-        tone: synth,
+        audio: new WebAudioSynth(),
         renderer: new CanvasRenderer(canvas),
         camera: new CameraSource(),
       },
       findScale(settings.scaleId),
+      { onStringCountChange: setStringCount },
     );
     controller.setVolume(settings.volume);
     controller.setShowSkeleton(settings.showSkeleton);
@@ -134,12 +134,17 @@ export const useAeolus = () => {
       });
   }, []);
 
+  const clearStrings = useCallback(() => controllerRef.current?.clearStrings(), []);
+
   return {
     refs: { stageRef, canvasRef, videoRef },
     status,
     error,
     start,
+    stringCount,
     settings: {
+      stringCount,
+      clearStrings,
       scaleId,
       setScaleId,
       volume,

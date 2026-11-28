@@ -71,6 +71,15 @@ const PanelControls = ({ settings }: ControlPanelProps) => (
         />
       </button>
     </label>
+
+    <button
+      type="button"
+      onClick={settings.clearStrings}
+      disabled={settings.stringCount === 0}
+      className="min-h-11 rounded-full border border-rose-300/30 bg-rose-400/10 px-4 text-sm whitespace-nowrap text-rose-100 transition hover:bg-rose-400/20 disabled:cursor-not-allowed disabled:border-white/10 disabled:bg-transparent disabled:text-slate-500"
+    >
+      清除琴弦（{settings.stringCount}）
+    </button>
   </div>
 );
 

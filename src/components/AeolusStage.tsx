@@ -54,8 +54,8 @@ export const AeolusStage = ({
               手勢偵測虛擬風弦琴
             </p>
             <ul className="mt-4 space-y-1 text-xs text-slate-400">
-              <li>☝️ 食指左右劃過琴弦撥奏</li>
-              <li>🤏 雙手捏合拉出琴弦，拉長升高音，鬆手回彈</li>
+              <li>🤏 雙手捏合、拉開、放開，就會出現一條琴弦</li>
+              <li>☝️ 食指劃過琴弦撥奏，琴弦越長音越低</li>
             </ul>
 
             <div className="mt-10 min-h-12 w-full" aria-live="polite">
