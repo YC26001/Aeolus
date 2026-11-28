@@ -40,8 +40,10 @@ export type InteractionMode = 'play' | 'menu';
 
 export interface SceneHand extends ProjectedHand {
   readonly mode: HandMode;
-  /** 依模式而定的游標位置：指尖／捏合點／中指尖。 */
+  /** 依模式而定的游標位置：指尖／捏合點。 */
   readonly cursor: Point;
+  /** 是否在可撥弦的距離內（太遠時劃過不發聲）。 */
+  readonly inPluckRange: boolean;
 }
 
 /** 每幀輸出給介面層的手勢游標（畫布 CSS 像素座標）。 */

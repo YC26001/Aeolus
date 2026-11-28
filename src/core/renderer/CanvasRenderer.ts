@@ -77,6 +77,7 @@ const THEME = {
   fingertip: '#f43f5e',
   fingertipGlow: 'rgba(244, 63, 94, 0.9)',
   pinchCursor: 'rgba(125, 211, 252, 0.95)',
+  outOfRangeCursor: 'rgba(148, 163, 184, 0.85)',
   heldString: 'rgba(240, 249, 255, 1)',
   doomedString: 'rgba(251, 113, 133, 1)',
   deleteZone: '251, 113, 133',
@@ -373,7 +374,7 @@ export class CanvasRenderer implements IRenderer {
     ctx.restore();
   }
 
-  /** 依手勢模式繪製游標：紅點（撥弦）、藍環（捏合）。 */
+  /** 依手勢模式繪製游標：紅點（可撥弦）、灰色空心圈（太遠不撥弦）、藍環（捏合）。 */
   private drawCursor(hand: SceneHand): void {
     const { ctx } = this;
     const { cursor } = hand;
@@ -381,6 +382,14 @@ export class CanvasRenderer implements IRenderer {
     switch (hand.mode) {
       case 'point': {
         const tip = hand.points[INDEX_FINGER_TIP] ?? cursor;
+        if (!hand.inPluckRange) {
+          ctx.strokeStyle = THEME.outOfRangeCursor;
+          ctx.lineWidth = CURSOR_LINE_WIDTH;
+          ctx.beginPath();
+          ctx.arc(tip.x, tip.y, FINGERTIP_RADIUS, 0, FULL_CIRCLE);
+          ctx.stroke();
+          break;
+        }
         ctx.fillStyle = THEME.fingertip;
         ctx.shadowColor = THEME.fingertipGlow;
         ctx.shadowBlur = FINGERTIP_GLOW;

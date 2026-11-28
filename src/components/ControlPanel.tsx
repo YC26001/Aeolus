@@ -1,5 +1,5 @@
 import { SCALES } from '../core/constants/scales';
-import { VOLUME_SLIDER_ID, type AeolusSettings } from '../hooks/useAeolus';
+import { NEARNESS_VAR, REACH_SLIDER_ID, VOLUME_SLIDER_ID, type AeolusSettings } from '../hooks/useAeolus';
 import { GESTURE_PROGRESS_VAR } from '../ui/GesturePointerBridge';
 
 interface ControlPanelProps {
@@ -13,6 +13,68 @@ const RING_CIRCUMFERENCE = 2 * Math.PI * RING_RADIUS;
 
 /** 手勢懸停時的高亮（由 GesturePointerBridge 加上 data-gesture-hover）。 */
 const GESTURE_HOVER = 'data-[gesture-hover]:ring-2 data-[gesture-hover]:ring-sky-300/80';
+
+/**
+ * 撥弦距離：滑桿與即時距離條使用相同方向（左近右遠）。
+ * 距離條上的白點 = 目前最靠近鏡頭的手，藍色區域 = 可撥弦範圍；
+ * 白點落在藍色區域內時，食指劃過琴弦才會發聲。
+ * 白點位置由 hook 每幀寫入 CSS 變數，不經 React 重繪。
+ */
+const ReachControl = ({ settings }: ControlPanelProps) => {
+  const reach = settings.pluckReach;
+  const unlimited = reach >= 1;
+
+  return (
+    <div className="flex flex-col gap-2">
+      <label className="flex items-center gap-3">
+        <span className="w-10 shrink-0 text-xs uppercase tracking-widest text-slate-400">距離</span>
+        <span className="text-xs text-slate-500">近</span>
+        <input
+          type="range"
+          min={0}
+          max={1}
+          step={VOLUME_STEP}
+          value={reach}
+          onChange={(event) => settings.setPluckReach(Number(event.target.value))}
+          data-gesture="slider"
+          data-gesture-slider={REACH_SLIDER_ID}
+          className={`h-11 w-full rounded-full accent-sky-400 ${GESTURE_HOVER}`}
+          aria-label="撥弦距離"
+        />
+        <span className="text-xs text-slate-500">遠</span>
+        <span className="w-10 text-right text-xs tabular-nums text-slate-300">
+          {unlimited ? '不限' : `${Math.round(reach * PERCENT)}%`}
+        </span>
+      </label>
+
+      <div className="flex items-center gap-3">
+        <span className="w-10 shrink-0 text-xs text-slate-500">手</span>
+        <div
+          ref={settings.nearnessMeterRef}
+          data-empty=""
+          className="group relative h-2 flex-1 rounded-full bg-white/10"
+          aria-hidden="true"
+        >
+          <div
+            className="absolute inset-y-0 left-0 rounded-full bg-sky-400/35"
+            style={{ width: `${reach * PERCENT}%` }}
+          />
+          {!unlimited && (
+            <div
+              className="absolute -inset-y-1 w-0.5 -translate-x-1/2 rounded-full bg-sky-300"
+              style={{ left: `${reach * PERCENT}%` }}
+            />
+          )}
+          <div
+            className="absolute top-1/2 h-3.5 w-3.5 -translate-x-1/2 -translate-y-1/2 rounded-full bg-white shadow-[0_0_10px_rgba(255,255,255,0.8)] transition-opacity group-data-[empty]:opacity-0"
+            style={{ left: `calc((1 - var(${NEARNESS_VAR}, 0)) * 100%)` }}
+          />
+        </div>
+        <span className="w-10 text-right text-xs text-slate-500" />
+      </div>
+    </div>
+  );
+};
 
 const PanelControls = ({ settings }: ControlPanelProps) => (
   <div className="flex flex-col gap-5">
@@ -59,6 +121,8 @@ const PanelControls = ({ settings }: ControlPanelProps) => (
         {Math.round(settings.volume * PERCENT)}%
       </span>
     </label>
+
+    <ReachControl settings={settings} />
 
     <div className="flex items-center justify-between gap-3">
       <div className="flex min-h-11 items-center gap-3">

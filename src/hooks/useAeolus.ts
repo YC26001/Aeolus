@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { AeolusController } from '../core/AeolusController';
+import { AeolusController, DEFAULT_PLUCK_REACH } from '../core/AeolusController';
 import { WebAudioSynth } from '../core/audio/WebAudioSynth';
 import { DEFAULT_SCALE_ID, findScale } from '../core/constants/scales';
 import { CanvasRenderer } from '../core/renderer/CanvasRenderer';
@@ -10,11 +10,15 @@ import { GesturePointerBridge } from '../ui/GesturePointerBridge';
 export type AeolusStatus = 'loading-model' | 'ready' | 'starting' | 'running' | 'error';
 
 export const VOLUME_SLIDER_ID = 'volume';
+export const REACH_SLIDER_ID = 'reach';
+/** 設定面板距離條讀取的 CSS 變數（0 遠 ~ 1 近）。 */
+export const NEARNESS_VAR = '--nearness';
 
 const DEFAULT_VOLUME = 0.7;
 /** 食指停留多久觸發設定按鈕。 */
 export const DWELL_MS = 2000;
-const VOLUME_PRECISION = 100;
+const SLIDER_PRECISION = 100;
+const roundSlider = (ratio: number): number => Math.round(ratio * SLIDER_PRECISION) / SLIDER_PRECISION;
 const MODEL_LOAD_ERROR = '手部偵測模型載入失敗，請檢查網路連線後重新整理。';
 const AUDIO_ERROR = '無法啟動音效，請確認瀏覽器支援 Web Audio。';
 
@@ -30,6 +34,8 @@ export const useAeolus = () => {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const videoRef = useRef<HTMLVideoElement>(null);
   const cursorLayerRef = useRef<HTMLDivElement>(null);
+  /** 設定面板中的即時距離條；每幀直接寫入 CSS 變數，不經 React state。 */
+  const nearnessMeterRef = useRef<HTMLDivElement>(null);
   const controllerRef = useRef<AeolusController | null>(null);
   const bridgeRef = useRef<GesturePointerBridge | null>(null);
   const modelFailedRef = useRef(false);
@@ -38,12 +44,13 @@ export const useAeolus = () => {
   const [error, setError] = useState<string | null>(null);
   const [scaleId, setScaleId] = useState(DEFAULT_SCALE_ID);
   const [volume, setVolume] = useState(DEFAULT_VOLUME);
+  const [pluckReach, setPluckReach] = useState(DEFAULT_PLUCK_REACH);
   const [showSkeleton, setShowSkeleton] = useState(true);
   const [isPanelOpen, setPanelOpen] = useState(false);
   const [stringCount, setStringCount] = useState(0);
 
   // 只讀取初始值建立控制器；之後的變更由下方各自的 effect 同步。
-  const initialSettings = useRef({ scaleId, volume, showSkeleton });
+  const initialSettings = useRef({ scaleId, volume, showSkeleton, pluckReach });
 
   // 建立控制器、預載模型、監聽尺寸變化；卸載時完整釋放資源。
   useEffect(() => {
@@ -55,7 +62,8 @@ export const useAeolus = () => {
     const bridge = new GesturePointerBridge(stage, cursorLayer, {
       dwellMs: DWELL_MS,
       onSlide: (id, ratio) => {
-        if (id === VOLUME_SLIDER_ID) setVolume(Math.round(ratio * VOLUME_PRECISION) / VOLUME_PRECISION);
+        if (id === VOLUME_SLIDER_ID) setVolume(roundSlider(ratio));
+        if (id === REACH_SLIDER_ID) setPluckReach(roundSlider(ratio));
       },
     });
     bridgeRef.current = bridge;
@@ -72,9 +80,16 @@ export const useAeolus = () => {
       {
         onStringCountChange: setStringCount,
         onCursors: (cursors, nowMs) => bridge.update(cursors, nowMs),
+        onNearness: (nearness) => {
+          const meter = nearnessMeterRef.current;
+          if (!meter) return;
+          meter.style.setProperty(NEARNESS_VAR, (nearness ?? 0).toFixed(3));
+          meter.toggleAttribute('data-empty', nearness === null);
+        },
       },
     );
     controller.setVolume(settings.volume);
+    controller.setPluckReach(settings.pluckReach);
     controller.setShowSkeleton(settings.showSkeleton);
     controllerRef.current = controller;
 
@@ -125,6 +140,10 @@ export const useAeolus = () => {
   useEffect(() => {
     controllerRef.current?.setShowSkeleton(showSkeleton);
   }, [showSkeleton]);
+
+  useEffect(() => {
+    controllerRef.current?.setPluckReach(pluckReach);
+  }, [pluckReach]);
 
   // 設定開啟時：不建立／撥奏／刪除琴弦，捏合改為點擊介面。
   useEffect(() => {
@@ -177,6 +196,9 @@ export const useAeolus = () => {
       setScaleId,
       volume,
       setVolume,
+      pluckReach,
+      setPluckReach,
+      nearnessMeterRef,
       showSkeleton,
       setShowSkeleton,
       isPanelOpen,

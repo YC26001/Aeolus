@@ -1,5 +1,6 @@
 import { INDEX_FINGER_TIP } from './constants/landmarks';
 import type { Note, Scale } from './constants/scales';
+import { HandDepthEstimator } from './gestures/HandDepthEstimator';
 import { PinchDetector, type PinchState } from './gestures/PinchDetector';
 import { StringDraft, type DraftSnapshot } from './gestures/StringDraft';
 import { StringGrab } from './gestures/StringGrab';
@@ -38,9 +39,16 @@ export interface AeolusOptions {
    * 應直接操作 DOM（例如 GesturePointerBridge）。
    */
   readonly onCursors?: (cursors: readonly HandCursor[], nowMs: number) => void;
+  /**
+   * 每幀輸出最靠近鏡頭那隻手的遠近度（0 遠 ~ 1 近，無手為 null）。高頻，
+   * 接收端應直接寫入 DOM（例如設定面板的距離條）。
+   */
+  readonly onNearness?: (nearness: number | null) => void;
 }
 
 const DEFAULT_MAX_STRINGS = 12;
+/** 撥弦距離預設值（0 只有很近才撥 ~ 1 不限制）。 */
+export const DEFAULT_PLUCK_REACH = 1;
 const MS_PER_SECOND = 1000;
 /** 避免分頁切回時 dt 過大使物理爆衝。 */
 const MAX_FRAME_DELTA_MS = 100;
@@ -73,6 +81,8 @@ export class AeolusController {
   private mode: InteractionMode = 'play';
   private readonly previousTips = new Map<string, Point>();
   private readonly pinchDetector = new PinchDetector();
+  private readonly depthEstimator = new HandDepthEstimator();
+  private pluckReach = DEFAULT_PLUCK_REACH;
   private readonly draft = new StringDraft();
   private readonly grab = new StringGrab();
   private readonly pinchingLastFrame = new Set<string>();
@@ -88,6 +98,7 @@ export class AeolusController {
   private readonly maxStrings: number;
   private readonly onStringCountChange?: (count: number) => void;
   private readonly onCursors?: (cursors: readonly HandCursor[], nowMs: number) => void;
+  private readonly onNearness?: (nearness: number | null) => void;
 
   constructor(
     private readonly deps: AeolusDependencies,
@@ -99,6 +110,7 @@ export class AeolusController {
     this.maxStrings = options.maxStrings ?? DEFAULT_MAX_STRINGS;
     this.onStringCountChange = options.onStringCountChange;
     this.onCursors = options.onCursors;
+    this.onNearness = options.onNearness;
   }
 
   /** 預先載入手部模型。 */
@@ -127,7 +139,16 @@ export class AeolusController {
     this.video = null;
     this.hands = [];
     this.pinchDetector.reset();
+    this.depthEstimator.reset();
     this.resetPlayState();
+  }
+
+  /**
+   * 撥弦距離：0 = 手要很靠近鏡頭才會撥響，1 = 不限制。
+   * 換算為遠近度門檻 1 - reach。
+   */
+  setPluckReach(reach: number): void {
+    this.pluckReach = Math.min(1, Math.max(0, reach));
   }
 
   setInteractionMode(mode: InteractionMode): void {
@@ -202,6 +223,7 @@ export class AeolusController {
     const pinches = this.pinchDetector.update(projected);
     this.hands = projected.map((hand) => this.classifyHand(hand, pinches));
     this.onCursors?.(this.toCursors(this.hands), nowMs);
+    this.reportNearness();
 
     if (this.mode === 'play') {
       this.updateGrab(nowMs);
@@ -222,16 +244,35 @@ export class AeolusController {
     const video = this.video;
     if (!video || video.videoWidth === 0) return [];
     const videoSize: Size = { width: video.videoWidth, height: video.videoHeight };
-    return this.deps.tracker.detect(video, nowMs).map((hand) => ({
+    const tracked = this.deps.tracker.detect(video, nowMs);
+    this.depthEstimator.update(tracked, videoSize);
+    return tracked.map((hand) => ({
       id: hand.id,
       points: hand.landmarks.map((p) => this.deps.renderer.project(p, videoSize)),
     }));
   }
 
   private classifyHand(hand: ProjectedHand, pinches: ReadonlyMap<string, PinchState>): SceneHand {
+    const inPluckRange = this.depthEstimator.isWithin(hand.id, 1 - this.pluckReach);
     const pinch = pinches.get(hand.id);
-    if (pinch?.isPinching) return { ...hand, mode: 'pinch', cursor: pinch.point };
-    return { ...hand, mode: 'point', cursor: hand.points[INDEX_FINGER_TIP] ?? { x: 0, y: 0 } };
+    if (pinch?.isPinching) return { ...hand, mode: 'pinch', cursor: pinch.point, inPluckRange };
+    return {
+      ...hand,
+      mode: 'point',
+      cursor: hand.points[INDEX_FINGER_TIP] ?? { x: 0, y: 0 },
+      inPluckRange,
+    };
+  }
+
+  /** 回報最靠近鏡頭那隻手的遠近度，供設定面板即時顯示。 */
+  private reportNearness(): void {
+    if (!this.onNearness) return;
+    let closest: number | null = null;
+    for (const hand of this.hands) {
+      const value = this.depthEstimator.nearnessOf(hand.id);
+      if (value !== null && (closest === null || value > closest)) closest = value;
+    }
+    this.onNearness(closest);
   }
 
   private toCursors(hands: readonly SceneHand[]): HandCursor[] {
@@ -335,15 +376,15 @@ export class AeolusController {
   }
 
   /**
-   * 指向模式的手：食指軌跡穿越琴弦即撥奏。
-   * 不在指向模式的手會清除上一幀紀錄，重新開始時不會因瞬移誤觸。
+   * 指向模式且在撥弦距離內的手：食指軌跡穿越琴弦即撥奏。
+   * 其他手會清除上一幀紀錄，重新開始時不會因瞬移誤觸。
    */
   private detectPlucks(elapsedMs: number, nowMs: number): void {
     const canvas = this.deps.renderer.viewport;
     const seen = new Set<string>();
 
     for (const hand of this.hands) {
-      if (hand.mode !== 'point') continue;
+      if (hand.mode !== 'point' || !hand.inPluckRange) continue;
       seen.add(hand.id);
       const previous = this.previousTips.get(hand.id);
       if (previous && elapsedMs > 0) {
