@@ -1,6 +1,9 @@
 # Aeolus — 手勢偵測虛擬風弦琴
 
-用前鏡頭追蹤手部骨架，食指左右劃過虛擬琴弦即可發聲。純前端，影像只在本機處理。
+用前鏡頭追蹤手部骨架，以手勢演奏虛擬琴弦。純前端，影像只在本機處理。
+
+- **撥奏**：食指左右劃過直立琴弦發聲。
+- **拉弦**：雙手各自捏合（拇指＋食指）拉出一條琴弦並持續發聲；拉得越長張力越大、音越高，鬆手時回彈並撥出一聲。
 
 **技術**：React + TypeScript + Vite · Tailwind CSS · MediaPipe HandLandmarker · Web Audio API · Canvas 2D
 
@@ -18,11 +21,12 @@ npm run build    # 型別檢查 + 正式建置到 dist/
 
 ```text
 src/core/            純 TypeScript，所有 60fps 狀態都在這裡（不進 React state）
-├── interfaces/      IAudioEngine / IHandTracker / IRenderer / IVideoSource
+├── interfaces/      IAudioEngine / IToneEngine / IHandTracker / IRenderer / IVideoSource
 ├── constants/       手部節點常數、音階頻率表
-├── audio/           WebAudioSynth：三角波 + 泛音 + 指數衰減撥弦音
+├── audio/           WebAudioSynth：撥弦音（三角波＋指數衰減）與拉弦持續音（鋸齒波＋顫音滑音）
 ├── vision/          MediaPipeTracker、CameraSource
-├── physics/         VirtualString：百分比定位、穿越判定、阻尼震動
+├── gestures/        PinchDetector：以手掌尺寸正規化的捏合判定（含遲滯）
+├── physics/         VirtualString（直立弦）、PinchString（雙手拉弦：長度→張力→音高）
 ├── renderer/        CanvasRenderer：object-fit cover 換算、鏡像、骨架、貝茲琴弦
 └── AeolusController 依賴注入協調各模組
 src/hooks/useAeolus  以 useRef 持有控制器，只把低頻 UI 狀態放進 useState

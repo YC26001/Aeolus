@@ -40,9 +40,23 @@ export interface StringVisual {
   readonly label: string;
 }
 
+/** 雙手捏合拉出的琴弦。 */
+export interface PinchStringVisual {
+  readonly a: Point;
+  readonly b: Point;
+  /** 垂直於琴弦方向的位移（CSS px）。 */
+  readonly displacement: number;
+  readonly energy: number;
+  /** 0~1，用於顏色由冷轉暖。 */
+  readonly tension: number;
+  readonly held: boolean;
+  readonly label: string;
+}
+
 export interface Scene {
   readonly video: HTMLVideoElement | null;
   readonly hands: readonly ProjectedHand[];
   readonly strings: readonly StringVisual[];
+  readonly pinchString: PinchStringVisual | null;
   readonly showSkeleton: boolean;
 }

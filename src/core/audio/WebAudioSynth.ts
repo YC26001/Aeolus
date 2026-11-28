@@ -1,4 +1,5 @@
 import type { IAudioEngine, PluckOptions } from '../interfaces/IAudioEngine';
+import type { IToneEngine } from '../interfaces/IToneEngine';
 
 const ATTACK_SECONDS = 0.005;
 const DECAY_SECONDS = 1.8;
@@ -22,6 +23,28 @@ const COMPRESSOR = {
   release: 0.25,
 } as const;
 
+/** 拉弦持續音：鋸齒波 + 微失諧三角波 + 顫音，經低通濾波。 */
+const TONE = {
+  gain: 0.16,
+  attackTimeConstant: 0.06,
+  releaseTimeConstant: 0.06,
+  releaseStopSeconds: 0.4,
+  glideTimeConstant: 0.03,
+  detuneCents: 7,
+  filterMultiplier: 4,
+  filterQ: 2,
+  vibratoRateHz: 5.5,
+  vibratoDepthHz: 3,
+} as const;
+
+interface ToneVoice {
+  readonly oscillators: readonly OscillatorNode[];
+  readonly lfo: OscillatorNode;
+  readonly nodes: readonly AudioNode[];
+  readonly filter: BiquadFilterNode;
+  readonly gain: GainNode;
+}
+
 type AudioContextConstructor = typeof AudioContext;
 
 const getAudioContextConstructor = (): AudioContextConstructor | undefined =>
@@ -34,11 +57,85 @@ const clamp01 = (value: number): number => Math.min(1, Math.max(0, value));
  * 以三角波 + 泛音 + 指數衰減包絡 + 掃頻低通濾波器模擬撥弦音色。
  * 不依賴外部音檔，觸發即發聲。
  */
-export class WebAudioSynth implements IAudioEngine {
+export class WebAudioSynth implements IAudioEngine, IToneEngine {
   private context: AudioContext | null = null;
   private masterGain: GainNode | null = null;
   private compressor: DynamicsCompressorNode | null = null;
   private volume = DEFAULT_VOLUME;
+  private tone: ToneVoice | null = null;
+
+  startTone(frequency: number): void {
+    const ctx = this.context;
+    if (!ctx || !this.masterGain || ctx.state !== 'running') return;
+    this.stopTone();
+
+    const now = ctx.currentTime;
+    const gain = ctx.createGain();
+    gain.gain.setValueAtTime(0, now);
+    gain.gain.setTargetAtTime(TONE.gain, now, TONE.attackTimeConstant);
+
+    const filter = ctx.createBiquadFilter();
+    filter.type = 'lowpass';
+    filter.Q.value = TONE.filterQ;
+    filter.frequency.setValueAtTime(frequency * TONE.filterMultiplier, now);
+
+    const saw = ctx.createOscillator();
+    saw.type = 'sawtooth';
+    const triangle = ctx.createOscillator();
+    triangle.type = 'triangle';
+    triangle.detune.value = TONE.detuneCents;
+    const oscillators = [saw, triangle];
+
+    const lfo = ctx.createOscillator();
+    lfo.frequency.value = TONE.vibratoRateHz;
+    const lfoDepth = ctx.createGain();
+    lfoDepth.gain.value = TONE.vibratoDepthHz;
+    lfo.connect(lfoDepth);
+
+    for (const osc of oscillators) {
+      osc.frequency.setValueAtTime(frequency, now);
+      lfoDepth.connect(osc.frequency);
+      osc.connect(filter);
+      osc.start(now);
+    }
+    lfo.start(now);
+    filter.connect(gain).connect(this.masterGain);
+
+    this.tone = { oscillators, lfo, nodes: [lfoDepth], filter, gain };
+  }
+
+  setToneFrequency(frequency: number): void {
+    const ctx = this.context;
+    if (!ctx || !this.tone) return;
+    const now = ctx.currentTime;
+    for (const osc of this.tone.oscillators) {
+      osc.frequency.setTargetAtTime(frequency, now, TONE.glideTimeConstant);
+    }
+    this.tone.filter.frequency.setTargetAtTime(
+      frequency * TONE.filterMultiplier,
+      now,
+      TONE.glideTimeConstant,
+    );
+  }
+
+  stopTone(): void {
+    const ctx = this.context;
+    const voice = this.tone;
+    if (!ctx || !voice) return;
+    this.tone = null;
+
+    const now = ctx.currentTime;
+    const stopAt = now + TONE.releaseStopSeconds;
+    voice.gain.gain.cancelScheduledValues(now);
+    voice.gain.gain.setTargetAtTime(0, now, TONE.releaseTimeConstant);
+    for (const osc of [...voice.oscillators, voice.lfo]) osc.stop(stopAt);
+
+    voice.lfo.onended = () => {
+      for (const node of [...voice.oscillators, voice.lfo, ...voice.nodes, voice.filter, voice.gain]) {
+        node.disconnect();
+      }
+    };
+  }
 
   unlock(): void {
     if (!this.context) {
@@ -113,6 +210,7 @@ export class WebAudioSynth implements IAudioEngine {
   }
 
   dispose(): void {
+    this.stopTone();
     this.masterGain?.disconnect();
     this.compressor?.disconnect();
     if (this.context && this.context.state !== 'closed') {

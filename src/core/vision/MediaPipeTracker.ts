@@ -43,10 +43,14 @@ export class MediaPipeTracker implements IHandTracker {
     this.lastVideoTime = source.currentTime;
 
     const result = this.landmarker.detectForVideo(source, timestampMs);
-    this.lastResult = result.landmarks.map((landmarks, index) => ({
-      id: result.handedness[index]?.[0]?.categoryName ?? `hand-${index}`,
-      landmarks: landmarks.map(({ x, y }) => ({ x, y })),
-    }));
+    const usedIds = new Set<string>();
+    this.lastResult = result.landmarks.map((landmarks, index) => {
+      // 模型偶爾會把兩隻手判成同一側，重複時加上索引確保 id 唯一。
+      const label = result.handedness[index]?.[0]?.categoryName ?? 'hand';
+      const id = usedIds.has(label) ? `${label}-${index}` : label;
+      usedIds.add(id);
+      return { id, landmarks: landmarks.map(({ x, y }) => ({ x, y })) };
+    });
     return this.lastResult;
   }
 

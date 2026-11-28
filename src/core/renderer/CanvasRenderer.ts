@@ -1,6 +1,14 @@
 import { HAND_CONNECTIONS, INDEX_FINGER_TIP } from '../constants/landmarks';
 import type { IRenderer } from '../interfaces/IRenderer';
-import type { NormalizedPoint, Point, ProjectedHand, Scene, Size, StringVisual } from '../types';
+import type {
+  NormalizedPoint,
+  PinchStringVisual,
+  Point,
+  ProjectedHand,
+  Scene,
+  Size,
+  StringVisual,
+} from '../types';
 
 /**
  * 模擬 CSS `object-fit: cover` 的變換參數。
@@ -83,6 +91,20 @@ const FINGERTIP_RADIUS = 9;
 const FINGERTIP_GLOW = 24;
 const FULL_CIRCLE = Math.PI * 2;
 
+/** 拉弦顏色依張力由天藍（低音）漸變到桃紅（高音）。 */
+const PINCH_HUE_LOW = 199;
+const PINCH_HUE_HIGH = 322;
+const PINCH_LINE_WIDTH = 3;
+const PINCH_GLOW = 28;
+const PINCH_ANCHOR_RADIUS = 7;
+const PINCH_LABEL_FONT = '600 13px ui-sans-serif, system-ui, sans-serif';
+const PINCH_LABEL_OFFSET = 22;
+
+const pinchColor = (tension: number, alpha: number): string => {
+  const hue = PINCH_HUE_LOW + (PINCH_HUE_HIGH - PINCH_HUE_LOW) * tension;
+  return `hsla(${hue.toFixed(0)}, 95%, 68%, ${alpha.toFixed(3)})`;
+};
+
 /** 只負責繪製：cover 裁切、鏡像、琴弦、骨架。 */
 export class CanvasRenderer implements IRenderer {
   private readonly ctx: CanvasRenderingContext2D;
@@ -130,6 +152,7 @@ export class CanvasRenderer implements IRenderer {
     if (scene.video) this.drawVideo(scene.video);
 
     for (const string of scene.strings) this.drawString(string);
+    if (scene.pinchString) this.drawPinchString(scene.pinchString);
 
     for (const hand of scene.hands) {
       if (scene.showSkeleton) this.drawSkeleton(hand);
@@ -192,6 +215,47 @@ export class CanvasRenderer implements IRenderer {
     ctx.font = LABEL_FONT;
     ctx.textAlign = 'center';
     ctx.fillText(string.label, string.x, height - LABEL_BOTTOM_MARGIN);
+    ctx.restore();
+  }
+
+  /**
+   * 以二次貝茲曲線繪製兩捏合點之間的琴弦，
+   * 控制點 = 中點 + 法向量 × 位移，產生垂直於弦方向的震動。
+   */
+  private drawPinchString(pinch: PinchStringVisual): void {
+    const { ctx } = this;
+    const { a, b, tension } = pinch;
+    const alpha = Math.min(1, pinch.energy);
+    const length = Math.max(Math.hypot(b.x - a.x, b.y - a.y), 1);
+    const normalX = -(b.y - a.y) / length;
+    const normalY = (b.x - a.x) / length;
+    const offset = pinch.displacement * BEZIER_PEAK_COMPENSATION;
+    const mid: Point = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
+
+    ctx.save();
+    ctx.lineCap = 'round';
+    ctx.lineWidth = PINCH_LINE_WIDTH;
+    ctx.strokeStyle = pinchColor(tension, alpha);
+    ctx.shadowColor = pinchColor(tension, alpha);
+    ctx.shadowBlur = PINCH_GLOW * alpha;
+    ctx.beginPath();
+    ctx.moveTo(a.x, a.y);
+    ctx.quadraticCurveTo(mid.x + normalX * offset, mid.y + normalY * offset, b.x, b.y);
+    ctx.stroke();
+
+    if (pinch.held) {
+      ctx.fillStyle = pinchColor(tension, 1);
+      for (const anchor of [a, b]) {
+        ctx.beginPath();
+        ctx.arc(anchor.x, anchor.y, PINCH_ANCHOR_RADIUS, 0, FULL_CIRCLE);
+        ctx.fill();
+      }
+      ctx.shadowBlur = 0;
+      ctx.fillStyle = THEME.label;
+      ctx.font = PINCH_LABEL_FONT;
+      ctx.textAlign = 'center';
+      ctx.fillText(pinch.label, mid.x, mid.y - PINCH_LABEL_OFFSET);
+    }
     ctx.restore();
   }
 

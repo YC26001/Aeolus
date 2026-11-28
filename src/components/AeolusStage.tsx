@@ -51,8 +51,12 @@ export const AeolusStage = ({
               AEOLUS
             </h1>
             <p className="mt-3 text-sm tracking-wide text-slate-400">
-              手勢偵測虛擬風弦琴 · 用食指左右劃過琴弦
+              手勢偵測虛擬風弦琴
             </p>
+            <ul className="mt-4 space-y-1 text-xs text-slate-400">
+              <li>☝️ 食指左右劃過琴弦撥奏</li>
+              <li>🤏 雙手捏合拉出琴弦，拉長升高音，鬆手回彈</li>
+            </ul>
 
             <div className="mt-10 min-h-12 w-full" aria-live="polite">
               {error ? (

@@ -43,10 +43,12 @@ export const useAeolus = () => {
     if (!stage || !canvas) return;
 
     const settings = initialSettings.current;
+    const synth = new WebAudioSynth();
     const controller = new AeolusController(
       {
         tracker: new MediaPipeTracker(),
-        audio: new WebAudioSynth(),
+        audio: synth,
+        tone: synth,
         renderer: new CanvasRenderer(canvas),
         camera: new CameraSource(),
       },
