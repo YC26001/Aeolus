@@ -19,6 +19,7 @@ import type {
   InteractionMode,
   Point,
   ProjectedHand,
+  SavedString,
   SceneHand,
   Size,
 } from './types';
@@ -36,6 +37,10 @@ export interface AeolusOptions {
   readonly maxStrings?: number;
   /** 琴弦數量變動時通知（低頻，可安全寫入 React state）。 */
   readonly onStringCountChange?: (count: number) => void;
+  /**
+   * 琴弦建立、移動、刪除、清除後通知目前所有琴弦（低頻），供外部保存。
+   */
+  readonly onStringsChange?: (strings: readonly SavedString[]) => void;
   /**
    * 每幀輸出介面用的手勢游標（高頻、已濾波）。接收端不可寫入 React state，
    * 應直接操作 DOM（例如 GesturePointerBridge）。
@@ -113,6 +118,7 @@ export class AeolusController {
   private readonly physics: StringPhysicsConfig;
   private readonly maxStrings: number;
   private readonly onStringCountChange?: (count: number) => void;
+  private readonly onStringsChange?: (strings: readonly SavedString[]) => void;
   private readonly onCursors?: (cursors: readonly HandCursor[], nowMs: number) => void;
   private readonly onNearness?: (nearness: number | null) => void;
 
@@ -125,6 +131,7 @@ export class AeolusController {
     this.physics = options.physics ?? DEFAULT_STRING_PHYSICS;
     this.maxStrings = options.maxStrings ?? DEFAULT_MAX_STRINGS;
     this.onStringCountChange = options.onStringCountChange;
+    this.onStringsChange = options.onStringsChange;
     this.onCursors = options.onCursors;
     this.onNearness = options.onNearness;
   }
@@ -209,10 +216,23 @@ export class AeolusController {
     this.scale = scale;
   }
 
+  /** 目前所有琴弦的可保存資料（不含刪除中的琴弦）。 */
+  exportStrings(): SavedString[] {
+    return this.strings.filter((s) => !s.motion.isLeaving).map((s) => s.toSaved());
+  }
+
+  /** 還原保存的琴弦（超過上限時保留最新的幾條）。 */
+  importStrings(saved: readonly SavedString[]): void {
+    this.grab.cancel();
+    this.strings = saved.slice(-this.maxStrings).map((s) => VirtualString.fromSaved(s, this.physics));
+    this.onStringCountChange?.(this.strings.length);
+    this.renderFrame();
+  }
+
   clearStrings(): void {
     this.grab.cancel();
     this.strings = [];
-    this.notifyStringCount();
+    this.notifyStringsChanged();
     this.renderFrame();
   }
 
@@ -413,7 +433,7 @@ export class AeolusController {
       this.grabLostSinceMs ??= nowMs;
       if (nowMs - this.grabLostSinceMs < PINCH_RELEASE_GRACE_MS) return;
       this.grabLostSinceMs = null;
-      this.grab.release(canvas);
+      if (this.grab.release(canvas)) this.notifyStringsChanged();
       return;
     }
 
@@ -460,7 +480,7 @@ export class AeolusController {
     if (active.length > this.maxStrings) {
       this.strings = this.strings.filter((s) => s !== active[0]);
     }
-    this.notifyStringCount();
+    this.notifyStringsChanged();
   }
 
   /** 長度對應到目前音階的音符：越長越低（如同真實琴弦）。 */
@@ -522,7 +542,7 @@ export class AeolusController {
     for (const id of this.previousErasePoints.keys()) {
       if (!seen.has(id)) this.previousErasePoints.delete(id);
     }
-    if (erased) this.notifyStringCount();
+    if (erased) this.notifyStringsChanged();
   }
 
   private swipeVelocity(from: Point, to: Point, elapsedMs: number): Point {
@@ -540,9 +560,11 @@ export class AeolusController {
     }
   }
 
-  /** 正在飛出的琴弦視為已刪除，不計入數量。 */
-  private notifyStringCount(): void {
-    this.onStringCountChange?.(this.strings.filter((s) => !s.motion.isLeaving).length);
+  /** 正在飛出的琴弦視為已刪除，不計入數量、也不保存。 */
+  private notifyStringsChanged(): void {
+    const saved = this.exportStrings();
+    this.onStringCountChange?.(saved.length);
+    this.onStringsChange?.(saved);
   }
 
   private buildDraftVisual(): DraftVisual | null {

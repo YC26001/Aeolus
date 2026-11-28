@@ -75,14 +75,16 @@ export class StringGrab {
     this.target.motion.hold({ x: point.x - this.origin.x, y: point.y - this.origin.y });
   }
 
-  /** 放開：移動超過門檻則固定在新位置，否則彈回。 */
-  release(canvas: Size): void {
+  /** 放開：移動超過門檻則固定在新位置（回傳 true），否則彈回（回傳 false）。 */
+  release(canvas: Size): boolean {
     const string = this.target;
-    if (!string) return;
+    if (!string) return false;
     const moved = Math.hypot(this.lastPoint.x - this.startPoint.x, this.lastPoint.y - this.startPoint.y);
-    if (moved >= this.config.moveThreshold) string.commitOffset(canvas);
+    const committed = moved >= this.config.moveThreshold;
+    if (committed) string.commitOffset(canvas);
     else string.motion.release();
     this.reset();
+    return committed;
   }
 
   /** 取消抓取（例如另一手也捏合要建立琴弦）：彈回原位。 */

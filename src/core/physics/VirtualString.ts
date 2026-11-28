@@ -1,5 +1,5 @@
 import type { Note } from '../constants/scales';
-import type { NormalizedPoint, Point, Size, StringHighlight, StringVisual } from '../types';
+import type { NormalizedPoint, Point, SavedString, Size, StringHighlight, StringVisual } from '../types';
 import { distanceToSegment, segmentCrossing } from './geometry';
 import { StringMotion } from './StringMotion';
 
@@ -66,6 +66,20 @@ export class VirtualString {
     private readonly pitch: number,
     private readonly physics: StringPhysicsConfig = DEFAULT_STRING_PHYSICS,
   ) {}
+
+  static fromSaved(saved: SavedString, physics: StringPhysicsConfig = DEFAULT_STRING_PHYSICS): VirtualString {
+    return new VirtualString(saved.note, saved.start, saved.end, saved.pitch, physics);
+  }
+
+  /** 可保存的資料（不含抓取中尚未放開的平移）。 */
+  toSaved(): SavedString {
+    return {
+      note: { name: this.note.name, frequency: this.note.frequency },
+      start: this.start,
+      end: this.end,
+      pitch: this.pitch,
+    };
+  }
 
   /** 目前端點（含抓取／飛出造成的平移）。 */
   getEndpoints(canvas: Size): { a: Point; b: Point } {

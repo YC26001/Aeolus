@@ -29,6 +29,15 @@ export interface ProjectedHand {
   readonly points: readonly Point[];
 }
 
+/** 可保存與還原的琴弦資料（端點為畫布寬高比例，換裝置或旋轉時等比縮放）。 */
+export interface SavedString {
+  readonly note: { readonly name: string; readonly frequency: number };
+  readonly start: NormalizedPoint;
+  readonly end: NormalizedPoint;
+  /** 0~1，音高在音階中的相對位置（顏色）。 */
+  readonly pitch: number;
+}
+
 /** 手目前的操作模式：指向（撥弦）、捏合（建立／移動琴弦、點擊介面）、三指併攏（刪除）。 */
 export type HandMode = 'point' | 'pinch' | 'erase';
 

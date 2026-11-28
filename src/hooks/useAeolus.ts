@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { AeolusController, DEFAULT_PLUCK_REACH } from '../core/AeolusController';
+import { AeolusController } from '../core/AeolusController';
 import { WebAudioSynth } from '../core/audio/WebAudioSynth';
-import { DEFAULT_SCALE_ID, findScale } from '../core/constants/scales';
+import { findScale } from '../core/constants/scales';
 import {
   DEFAULT_DEPTH_CALIBRATION,
   isValidCalibration,
@@ -10,6 +10,17 @@ import {
 import { CanvasRenderer } from '../core/renderer/CanvasRenderer';
 import { CameraError, CameraSource } from '../core/vision/CameraSource';
 import { MediaPipeTracker } from '../core/vision/MediaPipeTracker';
+import {
+  clearCalibration,
+  loadCalibration,
+  loadIgnoreSilentSwitch,
+  loadSettings,
+  loadStrings,
+  saveCalibration,
+  saveIgnoreSilentSwitch,
+  saveSettings,
+  saveStrings,
+} from '../storage/persistence';
 import { GesturePointerBridge } from '../ui/GesturePointerBridge';
 
 export type AeolusStatus = 'loading-model' | 'ready' | 'starting' | 'running' | 'error';
@@ -19,9 +30,9 @@ export const REACH_SLIDER_ID = 'reach';
 /** 設定面板距離條讀取的 CSS 變數（0 遠 ~ 1 近）。 */
 export const NEARNESS_VAR = '--nearness';
 
-const DEFAULT_VOLUME = 0.7;
 /** 食指停留多久觸發設定按鈕。 */
 export const DWELL_MS = 2000;
+const SETTINGS_SAVE_DELAY_MS = 300;
 const SLIDER_PRECISION = 100;
 const roundSlider = (ratio: number): number => Math.round(ratio * SLIDER_PRECISION) / SLIDER_PRECISION;
 const MODEL_LOAD_ERROR = '手部偵測模型載入失敗，請檢查網路連線後重新整理。';
@@ -30,67 +41,8 @@ const AUDIO_ERROR = '無法啟動音效，請確認瀏覽器支援 Web Audio。'
 const toMessage = (error: unknown): string =>
   error instanceof CameraError ? error.message : '啟動失敗，請重新整理頁面再試一次。';
 
-const CALIBRATION_STORAGE_KEY = 'aeolus.depthCalibration';
 const CALIBRATION_NO_HAND = '沒有偵測到手，請把手放進畫面再試一次。';
 const CALIBRATION_TOO_CLOSE = '最近與最遠的位置太接近，請拉開前後距離後再設定。';
-
-/**
- * 舊版會在每次載入時把當時的預設值（10～50 公分）寫入儲存，
- * 讀到這組值代表使用者其實沒有校正過，改用目前的預設值。
- */
-const LEGACY_DEFAULT_CALIBRATION: DepthCalibration = { nearSize: 1, farSize: 0.2 };
-
-const isLegacyDefault = (c: DepthCalibration): boolean =>
-  c.nearSize === LEGACY_DEFAULT_CALIBRATION.nearSize && c.farSize === LEGACY_DEFAULT_CALIBRATION.farSize;
-
-/** 校正值只是單機便利設定：讀寫失敗（隱私模式等）時退回預設值。 */
-const loadCalibration = (): DepthCalibration => {
-  try {
-    const raw = localStorage.getItem(CALIBRATION_STORAGE_KEY);
-    if (!raw) return DEFAULT_DEPTH_CALIBRATION;
-    const parsed = JSON.parse(raw) as Partial<DepthCalibration>;
-    const candidate = { nearSize: Number(parsed.nearSize), farSize: Number(parsed.farSize) };
-    if (!isValidCalibration(candidate) || isLegacyDefault(candidate)) return DEFAULT_DEPTH_CALIBRATION;
-    return candidate;
-  } catch {
-    return DEFAULT_DEPTH_CALIBRATION;
-  }
-};
-
-const SILENT_SWITCH_STORAGE_KEY = 'aeolus.ignoreSilentSwitch';
-
-/** 忽略靜音模式：預設開啟；讀取失敗時也視為開啟。 */
-const loadIgnoreSilentSwitch = (): boolean => {
-  try {
-    return localStorage.getItem(SILENT_SWITCH_STORAGE_KEY) !== 'false';
-  } catch {
-    return true;
-  }
-};
-
-const saveIgnoreSilentSwitch = (enabled: boolean): void => {
-  try {
-    localStorage.setItem(SILENT_SWITCH_STORAGE_KEY, String(enabled));
-  } catch {
-    // 無法儲存時僅在本次使用。
-  }
-};
-
-const clearSavedCalibration = (): void => {
-  try {
-    localStorage.removeItem(CALIBRATION_STORAGE_KEY);
-  } catch {
-    // 無法存取儲存時忽略。
-  }
-};
-
-const saveCalibration = (calibration: DepthCalibration): void => {
-  try {
-    localStorage.setItem(CALIBRATION_STORAGE_KEY, JSON.stringify(calibration));
-  } catch {
-    // 無法儲存時僅在本次使用。
-  }
-};
 
 /**
  * React 與 AeolusController 的橋接層。
@@ -109,16 +61,18 @@ export const useAeolus = () => {
 
   const [status, setStatus] = useState<AeolusStatus>('loading-model');
   const [error, setError] = useState<string | null>(null);
-  const [scaleId, setScaleId] = useState(DEFAULT_SCALE_ID);
-  const [volume, setVolume] = useState(DEFAULT_VOLUME);
-  const [pluckReach, setPluckReach] = useState(DEFAULT_PLUCK_REACH);
+  // 上次保存的設定（只在第一次渲染時讀取）。
+  const [stored] = useState(loadSettings);
+  const [scaleId, setScaleId] = useState(stored.scaleId);
+  const [volume, setVolume] = useState(stored.volume);
+  const [pluckReach, setPluckReach] = useState(stored.pluckReach);
   const [calibration, setCalibration] = useState<DepthCalibration>(loadCalibration);
   const [calibrationMessage, setCalibrationMessage] = useState<string | null>(null);
-  const [showSkeleton, setShowSkeleton] = useState(true);
+  const [showSkeleton, setShowSkeleton] = useState(stored.showSkeleton);
   const [isPanelOpen, setPanelOpen] = useState(false);
   const [stringCount, setStringCount] = useState(0);
-  /** 鎖定時只能撥弦；預設解開，第一次使用才能建立琴弦。 */
-  const [isEditLocked, setEditLocked] = useState(false);
+  /** 鎖定時只能撥弦；第一次使用預設解開，之後沿用上次的狀態。 */
+  const [isEditLocked, setEditLocked] = useState(stored.editLocked);
   const [ignoreSilentSwitch, setIgnoreSilentSwitch] = useState(loadIgnoreSilentSwitch);
 
   // 只讀取初始值建立控制器；之後的變更由下方各自的 effect 同步。
@@ -129,6 +83,7 @@ export const useAeolus = () => {
     pluckReach,
     calibration,
     ignoreSilentSwitch,
+    isEditLocked,
   });
 
   // 建立控制器、預載模型、監聽尺寸變化；卸載時完整釋放資源。
@@ -158,6 +113,7 @@ export const useAeolus = () => {
       findScale(settings.scaleId),
       {
         onStringCountChange: setStringCount,
+        onStringsChange: saveStrings,
         onCursors: (cursors, nowMs) => bridge.update(cursors, nowMs),
         onNearness: (nearness) => {
           const meter = nearnessMeterRef.current;
@@ -172,6 +128,9 @@ export const useAeolus = () => {
     controller.setDepthCalibration(settings.calibration);
     controller.setIgnoreSilentSwitch(settings.ignoreSilentSwitch);
     controller.setShowSkeleton(settings.showSkeleton);
+    controller.setEditLocked(settings.isEditLocked);
+    // 還原上次的琴弦（端點為畫面比例，換方向或裝置時等比縮放）。
+    controller.importStrings(loadStrings());
     controllerRef.current = controller;
 
     let active = true;
@@ -239,6 +198,15 @@ export const useAeolus = () => {
     saveIgnoreSilentSwitch(ignoreSilentSwitch);
   }, [ignoreSilentSwitch]);
 
+  // 設定變動後保存；拖動滑桿時數值連續變化，停止 0.3 秒後才寫入一次。
+  useEffect(() => {
+    const timer = window.setTimeout(
+      () => saveSettings({ scaleId, volume, showSkeleton, pluckReach, editLocked: isEditLocked }),
+      SETTINGS_SAVE_DELAY_MS,
+    );
+    return () => window.clearTimeout(timer);
+  }, [scaleId, volume, showSkeleton, pluckReach, isEditLocked]);
+
   const toggleEditLock = useCallback(() => setEditLocked((locked) => !locked), []);
 
   /** 以目前手的位置設定近點或遠點；結果不合理時保留原值並提示。 */
@@ -266,7 +234,7 @@ export const useAeolus = () => {
   const calibrateFar = useCallback(() => calibrate('far'), [calibrate]);
   const resetCalibration = useCallback(() => {
     setCalibration(DEFAULT_DEPTH_CALIBRATION);
-    clearSavedCalibration();
+    clearCalibration();
     setCalibrationMessage('已恢復預設（約 10～70 公分）。');
   }, []);
 

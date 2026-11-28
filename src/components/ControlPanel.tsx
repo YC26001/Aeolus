@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { SCALES } from '../core/constants/scales';
 import {
   DWELL_MS,
@@ -10,6 +10,7 @@ import {
 import type { PwaUpdate, UpdateStatus } from '../pwa/usePwaUpdate';
 import { GESTURE_SCROLL_ATTR } from '../ui/GesturePointerBridge';
 import { DwellButton, GESTURE_HOVER } from './DwellButton';
+import { HelpGuide } from './HelpGuide';
 
 interface ControlPanelProps {
   settings: AeolusSettings;
@@ -289,10 +290,23 @@ const CloseIcon = () => (
 export const ControlPanel = ({ settings, pwa }: ControlPanelProps & { pwa: PwaUpdate }) => {
   const { isPanelOpen, setPanelOpen } = settings;
   const dwellSeconds = DWELL_MS / MS_PER_SECOND;
+  const [isHelpOpen, setHelpOpen] = useState(false);
+  const scrollRef = useRef<HTMLDivElement>(null);
+
+  // 關閉設定後，下次開啟回到設定首頁。
+  useEffect(() => {
+    if (!isPanelOpen) setHelpOpen(false);
+  }, [isPanelOpen]);
+
+  // 切換設定與說明時回到頂端。
+  useEffect(() => {
+    scrollRef.current?.scrollTo({ top: 0 });
+  }, [isHelpOpen]);
 
   return (
     <>
       <div
+        ref={scrollRef}
         role="dialog"
         aria-modal="true"
         aria-label="演奏設定"
@@ -303,22 +317,36 @@ export const ControlPanel = ({ settings, pwa }: ControlPanelProps & { pwa: PwaUp
         }`}
       >
         <div className="mx-auto flex min-h-full max-w-5xl flex-col gap-4 px-4 pt-[max(1.25rem,env(safe-area-inset-top))] pb-[max(1.25rem,env(safe-area-inset-bottom))] sm:px-8">
-          <header className="flex min-h-[4.25rem] items-center pr-20">
-            <div>
-              <h1 className="text-2xl font-light tracking-[0.25em] text-sky-100">設定</h1>
+          <header className="flex min-h-[4.25rem] items-center gap-3 pr-20">
+            <div className="flex-1">
+              <h1 className="text-2xl font-light tracking-[0.25em] text-sky-100">
+                {isHelpOpen ? '操作說明' : '設定'}
+              </h1>
               <p className="mt-1 text-xs text-slate-400">
                 捏合即點擊，捏住滑桿可拖動，食指與中指併攏上下移動可捲動；停在右上角按鈕 {dwellSeconds} 秒關閉
               </p>
             </div>
+            <button
+              type="button"
+              data-gesture="press"
+              onClick={() => setHelpOpen(!isHelpOpen)}
+              className={`${BIG_BUTTON} shrink-0 border-sky-300/40 bg-sky-400/15 text-sky-50`}
+            >
+              {isHelpOpen ? '返回設定' : '操作說明'}
+            </button>
           </header>
 
-          <div className="grid flex-1 content-start gap-4 md:grid-cols-2 [@media(max-height:520px)]:grid-cols-2">
-            <ScaleSection settings={settings} />
-            <VolumeSection settings={settings} />
-            <ReachSection settings={settings} />
-            <DisplaySection settings={settings} />
-            <SystemSection settings={settings} pwa={pwa} />
-          </div>
+          {isHelpOpen ? (
+            <HelpGuide />
+          ) : (
+            <div className="grid flex-1 content-start gap-4 md:grid-cols-2 [@media(max-height:520px)]:grid-cols-2">
+              <ScaleSection settings={settings} />
+              <VolumeSection settings={settings} />
+              <ReachSection settings={settings} />
+              <DisplaySection settings={settings} />
+              <SystemSection settings={settings} pwa={pwa} />
+            </div>
+          )}
         </div>
       </div>
 
