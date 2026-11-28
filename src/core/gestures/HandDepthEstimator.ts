@@ -11,12 +11,12 @@ export interface DepthCalibration {
 }
 
 /**
- * 預設校正，約對應 10 公分～50 公分。
+ * 預設校正，約對應 10 公分～70 公分。
  * 依一般前鏡頭視角估算：手掌大小 × 距離(cm) ≈ 10。
  */
 const PALM_SIZE_TIMES_CM = 10;
 const DEFAULT_NEAR_CM = 10;
-const DEFAULT_FAR_CM = 50;
+const DEFAULT_FAR_CM = 70;
 export const DEFAULT_DEPTH_CALIBRATION: DepthCalibration = {
   nearSize: PALM_SIZE_TIMES_CM / DEFAULT_NEAR_CM,
   farSize: PALM_SIZE_TIMES_CM / DEFAULT_FAR_CM,

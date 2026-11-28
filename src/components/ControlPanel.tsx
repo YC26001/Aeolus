@@ -136,7 +136,7 @@ const ReachSection = ({ settings }: ControlPanelProps) => {
       </div>
       <p className="text-xs text-slate-500">
         白點是目前的手，落在藍色範圍內才會撥響。
-        {settings.isCalibrated ? '已使用你的校正。' : '目前為預設範圍（約 10～50 公分）。'}
+        {settings.isCalibrated ? '已使用你的校正。' : '目前為預設範圍（約 10～70 公分）。'}
       </p>
 
       <div className="grid grid-cols-3 gap-2">

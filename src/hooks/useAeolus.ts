@@ -34,6 +34,15 @@ const CALIBRATION_STORAGE_KEY = 'aeolus.depthCalibration';
 const CALIBRATION_NO_HAND = '沒有偵測到手，請把手放進畫面再試一次。';
 const CALIBRATION_TOO_CLOSE = '最近與最遠的位置太接近，請拉開前後距離後再設定。';
 
+/**
+ * 舊版會在每次載入時把當時的預設值（10～50 公分）寫入儲存，
+ * 讀到這組值代表使用者其實沒有校正過，改用目前的預設值。
+ */
+const LEGACY_DEFAULT_CALIBRATION: DepthCalibration = { nearSize: 1, farSize: 0.2 };
+
+const isLegacyDefault = (c: DepthCalibration): boolean =>
+  c.nearSize === LEGACY_DEFAULT_CALIBRATION.nearSize && c.farSize === LEGACY_DEFAULT_CALIBRATION.farSize;
+
 /** 校正值只是單機便利設定：讀寫失敗（隱私模式等）時退回預設值。 */
 const loadCalibration = (): DepthCalibration => {
   try {
@@ -41,9 +50,18 @@ const loadCalibration = (): DepthCalibration => {
     if (!raw) return DEFAULT_DEPTH_CALIBRATION;
     const parsed = JSON.parse(raw) as Partial<DepthCalibration>;
     const candidate = { nearSize: Number(parsed.nearSize), farSize: Number(parsed.farSize) };
-    return isValidCalibration(candidate) ? candidate : DEFAULT_DEPTH_CALIBRATION;
+    if (!isValidCalibration(candidate) || isLegacyDefault(candidate)) return DEFAULT_DEPTH_CALIBRATION;
+    return candidate;
   } catch {
     return DEFAULT_DEPTH_CALIBRATION;
+  }
+};
+
+const clearSavedCalibration = (): void => {
+  try {
+    localStorage.removeItem(CALIBRATION_STORAGE_KEY);
+  } catch {
+    // 無法存取儲存時忽略。
   }
 };
 
@@ -180,7 +198,6 @@ export const useAeolus = () => {
 
   useEffect(() => {
     controllerRef.current?.setDepthCalibration(calibration);
-    saveCalibration(calibration);
   }, [calibration]);
 
   /** 以目前手的位置設定近點或遠點；結果不合理時保留原值並提示。 */
@@ -198,6 +215,7 @@ export const useAeolus = () => {
         return;
       }
       setCalibration(next);
+      saveCalibration(next);
       setCalibrationMessage(which === 'near' ? '已設定最近位置。' : '已設定最遠位置。');
     },
     [calibration],
@@ -207,7 +225,8 @@ export const useAeolus = () => {
   const calibrateFar = useCallback(() => calibrate('far'), [calibrate]);
   const resetCalibration = useCallback(() => {
     setCalibration(DEFAULT_DEPTH_CALIBRATION);
-    setCalibrationMessage('已恢復預設（約 10～50 公分）。');
+    clearSavedCalibration();
+    setCalibrationMessage('已恢復預設（約 10～70 公分）。');
   }, []);
 
   // 設定開啟時：不建立／撥奏／刪除琴弦，捏合改為點擊介面。
