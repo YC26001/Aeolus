@@ -24,6 +24,27 @@ const COMPRESSOR = {
 
 type AudioContextConstructor = typeof AudioContext;
 
+/**
+ * Audio Session API（Safari / iOS 16.4+）。
+ *   'playback'：視為媒體播放，不受 iOS 靜音開關影響（會暫停或壓低其他 App 的音樂）。
+ *   'ambient' ：視為環境音，跟隨靜音開關，可與其他 App 的音樂混音。
+ */
+type AudioSessionType = 'auto' | 'playback' | 'transient' | 'transient-solo' | 'ambient' | 'play-and-record';
+
+interface NavigatorWithAudioSession {
+  audioSession?: { type: AudioSessionType };
+}
+
+const setAudioSessionType = (type: AudioSessionType): void => {
+  const session = (navigator as NavigatorWithAudioSession).audioSession;
+  if (!session) return; // 不支援的瀏覽器維持系統預設行為。
+  try {
+    session.type = type;
+  } catch {
+    // 部分版本在特定狀態下不允許切換，忽略即可。
+  }
+};
+
 const getAudioContextConstructor = (): AudioContextConstructor | undefined =>
   window.AudioContext ??
   (window as unknown as { webkitAudioContext?: AudioContextConstructor }).webkitAudioContext;
@@ -39,8 +60,17 @@ export class WebAudioSynth implements IAudioEngine {
   private masterGain: GainNode | null = null;
   private compressor: DynamicsCompressorNode | null = null;
   private volume = DEFAULT_VOLUME;
+  private ignoreSilentSwitch = true;
+
+  setIgnoreSilentSwitch(enabled: boolean): void {
+    this.ignoreSilentSwitch = enabled;
+    // 已開始播放後切換也會立即生效。
+    if (this.context) setAudioSessionType(enabled ? 'playback' : 'ambient');
+  }
 
   unlock(): void {
+    // 必須在建立 AudioContext 前設定，才會套用到這個音訊環境。
+    setAudioSessionType(this.ignoreSilentSwitch ? 'playback' : 'ambient');
     if (!this.context) {
       const Ctor = getAudioContextConstructor();
       if (!Ctor) throw new Error('此瀏覽器不支援 Web Audio API');

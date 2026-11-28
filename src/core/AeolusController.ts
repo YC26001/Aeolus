@@ -1,4 +1,4 @@
-import { HandLandmark, INDEX_FINGER_TIP } from './constants/landmarks';
+import { INDEX_FINGER_TIP } from './constants/landmarks';
 import type { Note, Scale } from './constants/scales';
 import { HandDepthEstimator, type DepthCalibration } from './gestures/HandDepthEstimator';
 import { HandPointSmoother } from './gestures/OneEuroFilter';
@@ -76,7 +76,6 @@ interface NoteChoice {
   readonly pitch: number;
 }
 
-const midpoint = (a: Point, b: Point): Point => ({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 });
 const clamp = (value: number, min: number, max: number): number => Math.min(max, Math.max(min, value));
 
 /**
@@ -107,6 +106,8 @@ export class AeolusController {
   private readonly grab = new StringGrab();
   private readonly pinchingLastFrame = new Set<string>();
   private draftLostSinceMs: number | null = null;
+  /** 選單模式中唯一追蹤的手。 */
+  private menuHandId: string | null = null;
   private grabLostSinceMs: number | null = null;
   private hands: SceneHand[] = [];
   private video: HTMLVideoElement | null = null;
@@ -225,6 +226,10 @@ export class AeolusController {
     this.deps.audio.setVolume(volume);
   }
 
+  setIgnoreSilentSwitch(enabled: boolean): void {
+    this.deps.audio.setIgnoreSilentSwitch(enabled);
+  }
+
   setShowSkeleton(show: boolean): void {
     this.showSkeleton = show;
   }
@@ -332,20 +337,21 @@ export class AeolusController {
   }
 
   /**
-   * 介面游標：固定使用拇指尖與食指尖的中點（捏下去時不會跳動），
-   * 經 One Euro 濾波去抖；選單模式再以畫面中心放大移動範圍。
+   * 介面游標：使用食指指尖，經 One Euro 濾波去抖。
+   * 選單模式只追蹤一隻手（先出現的那隻，離開畫面後才換手），並以畫面中心放大移動範圍；
+   * 捏合時指尖的位移由介面層「捏合期間鎖定目標」處理。
    */
   private buildCursors(nowMs: number): HandCursor[] {
     const canvas = this.deps.renderer.viewport;
+    const hands = this.mode === 'menu' ? this.menuHands() : this.hands;
     const ids = new Set<string>();
     const cursors: HandCursor[] = [];
 
-    for (const hand of this.hands) {
-      const thumb = hand.points[HandLandmark.THUMB_TIP];
-      const index = hand.points[INDEX_FINGER_TIP];
-      if (!thumb || !index) continue;
+    for (const hand of hands) {
+      const tip = hand.points[INDEX_FINGER_TIP];
+      if (!tip) continue;
       ids.add(hand.id);
-      const smoothed = this.cursorSmoother.smooth(hand.id, midpoint(thumb, index), nowMs);
+      const smoothed = this.cursorSmoother.smooth(hand.id, tip, nowMs);
       cursors.push({
         handId: hand.id,
         point: this.mode === 'menu' ? this.amplify(smoothed, canvas) : smoothed,
@@ -354,6 +360,13 @@ export class AeolusController {
     }
     this.cursorSmoother.retain(ids);
     return cursors;
+  }
+
+  /** 選單模式的主控手：沿用上一幀的手；不在畫面中時改用目前第一隻手。 */
+  private menuHands(): SceneHand[] {
+    const current = this.hands.find((hand) => hand.id === this.menuHandId) ?? this.hands[0];
+    this.menuHandId = current?.id ?? null;
+    return current ? [current] : [];
   }
 
   private amplify(point: Point, canvas: Size): Point {

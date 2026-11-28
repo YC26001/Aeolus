@@ -7,6 +7,7 @@ import {
   VOLUME_SLIDER_ID,
   type AeolusSettings,
 } from '../hooks/useAeolus';
+import type { PwaUpdate, UpdateStatus } from '../pwa/usePwaUpdate';
 import { DwellButton, GESTURE_HOVER } from './DwellButton';
 
 interface ControlPanelProps {
@@ -197,6 +198,75 @@ const DisplaySection = ({ settings }: ControlPanelProps) => (
   </Section>
 );
 
+const UPDATE_STATUS_TEXT: Record<UpdateStatus, string> = {
+  unsupported: '此環境不支援更新檢查（開發模式或瀏覽器不支援）。',
+  idle: '',
+  checking: '正在檢查更新…',
+  downloading: '發現新版本，正在下載…',
+  'up-to-date': '已是最新版本。',
+  available: '新版本已下載完成，可以套用。',
+  applying: '正在套用更新…',
+  error: '檢查更新失敗，請確認網路連線。',
+};
+
+const SystemSection = ({ settings, pwa }: ControlPanelProps & { pwa: PwaUpdate }) => {
+  const { status } = pwa;
+  const canApply = status === 'available';
+  const busy = status === 'checking' || status === 'applying';
+  const latest = pwa.latestVersion && pwa.latestVersion !== pwa.currentVersion ? pwa.latestVersion : null;
+
+  return (
+    <Section title="系統">
+      <button
+        type="button"
+        role="switch"
+        data-gesture="press"
+        aria-checked={settings.ignoreSilentSwitch}
+        onClick={() => settings.setIgnoreSilentSwitch(!settings.ignoreSilentSwitch)}
+        className={`${BIG_BUTTON} ${
+          settings.ignoreSilentSwitch
+            ? 'border-sky-300/50 bg-sky-400/20 text-sky-50'
+            : 'border-white/10 bg-white/5 text-slate-300'
+        }`}
+      >
+        忽略靜音模式：{settings.ignoreSilentSwitch ? '開' : '關'}
+      </button>
+      <p className="text-xs text-slate-500">
+        開啟時 iPhone 切到靜音也會發聲（需 iOS 16.4 以上），但會暫停或壓低其他 App 的音樂。
+      </p>
+
+      <div className="flex items-center gap-3">
+        <div className="flex-1">
+          <p className="text-base text-slate-200">
+            目前版本 <span className="tabular-nums">v{pwa.currentVersion}</span>
+          </p>
+          {latest && (
+            <p className="text-sm text-sky-200">
+              最新版本 <span className="tabular-nums">v{latest}</span>
+            </p>
+          )}
+        </div>
+        <button
+          type="button"
+          data-gesture="press"
+          onClick={canApply ? pwa.applyUpdate : () => void pwa.checkForUpdate()}
+          disabled={status === 'unsupported' || busy}
+          className={`${BIG_BUTTON} min-w-36 ${
+            canApply
+              ? 'border-emerald-300/50 bg-emerald-400/20 text-emerald-50 shadow-[0_0_20px_-4px_rgba(52,211,153,0.8)]'
+              : 'border-white/10 bg-white/5 text-slate-200'
+          }`}
+        >
+          {canApply ? '套用更新' : '檢查更新'}
+        </button>
+      </div>
+      <p className="min-h-4 text-xs text-slate-400" aria-live="polite">
+        {UPDATE_STATUS_TEXT[status]}
+      </p>
+    </Section>
+  );
+};
+
 const GearIcon = () => (
   <svg viewBox="0 0 24 24" className="h-7 w-7" fill="none" stroke="currentColor" strokeWidth={1.8} aria-hidden="true">
     <path d="M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6Z" />
@@ -215,7 +285,7 @@ const CloseIcon = () => (
  * - 右上角開關按鈕：游標吸附後停留即開／關（也可直接點擊）。
  * - 開啟後為全畫面、大按鈕的手勢版面；捏合即點擊、捏住滑桿拖動。
  */
-export const ControlPanel = ({ settings }: ControlPanelProps) => {
+export const ControlPanel = ({ settings, pwa }: ControlPanelProps & { pwa: PwaUpdate }) => {
   const { isPanelOpen, setPanelOpen } = settings;
   const dwellSeconds = DWELL_MS / MS_PER_SECOND;
 
@@ -245,6 +315,7 @@ export const ControlPanel = ({ settings }: ControlPanelProps) => {
             <VolumeSection settings={settings} />
             <ReachSection settings={settings} />
             <DisplaySection settings={settings} />
+            <SystemSection settings={settings} pwa={pwa} />
           </div>
         </div>
       </div>

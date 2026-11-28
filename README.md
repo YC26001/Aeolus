@@ -8,9 +8,20 @@
 - **刪除**：食指、中指、無名指伸直併攏、小指彎起，劃過琴弦即刪除（小指彎起的條件可避免手掌攤平時誤刪）。
 - **鎖定**：左上角鎖頭，游標吸附後停留 1.5 秒切換（也可直接點擊）。鎖起時只能撥弦（三指併攏的手也視為撥弦），解開才能建立、移動、刪除琴弦；預設為解開。
 - **撥弦距離**：以手掌大小（手腕到三個指根取最長，降低傾斜影響）估算遠近，依 1/大小 線性對應到近點～遠點（預設約 10～70 公分）。設定中可用滑桿限制多近才會撥響，並以「設為最近／設為最遠」依自己的鏡頭與手校正；太遠時游標變成灰色空心圈、劃過不發聲。
-- **設定**：右上角按鈕，游標吸附後停留 2 秒開啟或關閉（也可直接點擊）。開啟後為全畫面大按鈕版面：捏合即點擊、捏住滑桿拖動；手部移動放大（鏡頭中間 60% 對應全螢幕），游標固定取拇指與食指中點並經 One Euro 濾波去抖。設定開啟時不會建立、撥奏、移動或刪除琴弦。
+- **設定**：右上角按鈕，游標吸附後停留 2 秒開啟或關閉（也可直接點擊）。開啟後為全畫面大按鈕版面，只追蹤一隻手：游標為食指指尖紅點（One Euro 濾波去抖、鏡頭中間 60% 對應全螢幕），靠近按鈕時被磁吸拉近、按鈕外框亮起；捏合即點擊（捏合期間鎖定目標）、捏住滑桿拖動。設定開啟時不會建立、撥奏、移動或刪除琴弦。
+- **iOS 靜音模式**：以 Audio Session API 將音訊設為 playback，靜音開關打開時仍會發聲（iOS 16.4 以上）；可在設定關閉，關閉後可與其他 App 的音樂混音。
+- **PWA**：可加入主畫面以 App 方式開啟；手部模型與 WASM 第一次載入後快取，可離線使用。設定中顯示目前版本號，可「檢查更新」並在下載完成後「套用更新」（不會自動重新載入打斷演奏）。
 
-**技術**：React + TypeScript + Vite · Tailwind CSS · MediaPipe HandLandmarker · Web Audio API · Canvas 2D
+**技術**：React + TypeScript + Vite · Tailwind CSS · MediaPipe HandLandmarker · Web Audio API · Canvas 2D · vite-plugin-pwa (Workbox)
+
+## 版本
+
+版本號取自 `package.json`，建置時寫入程式與 `version.json`。發布新版前先升版號再推送：
+
+```bash
+npm version patch --no-git-tag-version   # 修正：1.1.0 → 1.1.1
+npm version minor --no-git-tag-version   # 新功能：1.1.0 → 1.2.0
+```
 
 ## 開發
 
@@ -37,6 +48,7 @@ src/core/            純 TypeScript，所有 60fps 狀態都在這裡（不進 R
 └── AeolusController 依賴注入協調各模組
 src/ui/              GesturePointerBridge：手勢游標 → DOM（停留觸發、捏合點擊、拖動滑桿），直接寫 DOM 不經 React state
 src/hooks/useAeolus  以 useRef 持有控制器，只把低頻 UI 狀態放進 useState
+src/pwa/             usePwaUpdate：service worker 註冊（prompt 模式）、檢查與套用更新
 src/components/      AeolusStage（舞台 + 啟動遮罩）、ControlPanel（右上角開關 + 全畫面手勢設定）、
                      LockToggle（左上角鎖頭）、DwellButton（停留觸發按鈕 + 進度環）
 ```

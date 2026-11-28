@@ -31,6 +31,13 @@ export interface GesturePointerOptions {
 
 const DEFAULT_SNAP_RADIUS = 48;
 const DEFAULT_RELEASE_RADIUS = 96;
+/**
+ * 吸附時游標被拉向目標的最大比例（0 = 不拉，1 = 貼到目標中心）。
+ * 手指越靠近目標拉得越緊，往外移時游標也跟著往外，看得出快要脫離。
+ */
+const MAGNET_PULL = 0.6;
+/** 游標顯示位置每幀向目標位置靠近的比例，讓吸附與脫離時平滑過渡。 */
+const DISPLAY_EASING = 0.45;
 
 interface Target {
   readonly element: HTMLElement;
@@ -43,6 +50,8 @@ interface HandState {
   snapped: Target | null;
   dragging: HTMLElement | null;
   wasPinching: boolean;
+  /** 目前顯示位置（視窗座標），每幀平滑靠近目標位置。 */
+  display: Point | null;
 }
 
 interface DwellState {
@@ -51,10 +60,11 @@ interface DwellState {
   fired: boolean;
 }
 
+/** 與演奏畫面一致的紅色食指游標；吸附時加白色外環，捏合時縮小變亮。 */
 const CURSOR_CLASS =
-  'pointer-events-none absolute top-0 left-0 -mt-3.5 -ml-3.5 h-7 w-7 rounded-full border-2 border-sky-200 bg-sky-300/25 shadow-[0_0_18px_rgba(125,211,252,0.9)] ' +
-  'data-[state=snapped]:border-sky-100 data-[state=snapped]:bg-sky-300/45 data-[state=snapped]:transition-transform data-[state=snapped]:duration-75 ' +
-  'data-[state=pressed]:scale-75 data-[state=pressed]:bg-sky-200';
+  'pointer-events-none absolute top-0 left-0 -mt-[9px] -ml-[9px] h-[18px] w-[18px] rounded-full bg-rose-500 shadow-[0_0_24px_rgba(244,63,94,0.9)] transition-[scale,box-shadow] duration-100 ' +
+  'data-[state=snapped]:ring-2 data-[state=snapped]:ring-white/80 ' +
+  'data-[state=pressed]:scale-75 data-[state=pressed]:bg-rose-300 data-[state=pressed]:ring-2 data-[state=pressed]:ring-white';
 
 const clamp = (value: number, min: number, max: number): number => Math.min(max, Math.max(min, value));
 
@@ -125,7 +135,7 @@ export class GesturePointerBridge {
           this.slide(hand.dragging, rect, finger.x);
           nextHovered.add(hand.dragging);
           const display = { x: clamp(finger.x, rect.left, rect.right), y: rectCenter(rect).y };
-          this.placeCursor(hand, display, layerRect, 'pressed', true);
+          this.placeCursor(hand, display, layerRect, 'pressed', this.menuOpen);
           continue;
         }
         hand.dragging = null;
@@ -150,10 +160,10 @@ export class GesturePointerBridge {
         }
       }
 
-      const display = snapped ? this.snapPoint(snapped, finger) : finger;
+      const display = snapped ? this.magnetPoint(snapped, finger) : finger;
       const state: CursorState = cursor.isPinching ? 'pressed' : snapped ? 'snapped' : 'free';
-      // 選單關閉時，畫布已畫出游標；只在吸附到停留目標時顯示，提示「已對準」。
-      this.placeCursor(hand, display, layerRect, state, this.menuOpen || snapped !== null);
+      // 演奏畫面由畫布繪製食指紅點（吸附時以按鈕外框與進度環提示），這裡只在設定開啟時顯示。
+      this.placeCursor(hand, display, layerRect, state, this.menuOpen);
     }
 
     for (const [id, hand] of this.hands) {
@@ -181,7 +191,7 @@ export class GesturePointerBridge {
       cursorElement.className = CURSOR_CLASS;
       cursorElement.hidden = true;
       this.cursorLayer.appendChild(cursorElement);
-      hand = { cursorElement, snapped: null, dragging: null, wasPinching: false };
+      hand = { cursorElement, snapped: null, dragging: null, wasPinching: false, display: null };
       this.hands.set(id, hand);
     }
     return hand;
@@ -225,11 +235,22 @@ export class GesturePointerBridge {
     return best;
   }
 
-  /** 吸附後的游標顯示位置：按鈕取中心，滑桿則 x 跟手指、y 取中線。 */
+  /** 目標上的吸附點：按鈕取中心，滑桿則 x 跟手指、y 取中線。 */
   private snapPoint(target: Target, finger: Point): Point {
     const center = rectCenter(target.rect);
     if (target.kind !== 'slider') return center;
     return { x: clamp(finger.x, target.rect.left, target.rect.right), y: center.y };
+  }
+
+  /**
+   * 磁吸顯示位置：從手指往吸附點拉 MAGNET_PULL × 強度，
+   * 強度在目標內為 1，往外到 releaseRadius 線性降為 0。
+   */
+  private magnetPoint(target: Target, finger: Point): Point {
+    const anchor = this.snapPoint(target, finger);
+    const strength = 1 - clamp(distanceToRect(finger, target.rect) / this.releaseRadius, 0, 1);
+    const pull = MAGNET_PULL * strength;
+    return { x: finger.x + (anchor.x - finger.x) * pull, y: finger.y + (anchor.y - finger.y) * pull };
   }
 
   /** 沒有吸附目標時的後備：手指正下方宣告了手勢的元素（例如關閉選單的背景）。 */
@@ -249,9 +270,18 @@ export class GesturePointerBridge {
   ): void {
     const el = hand.cursorElement;
     el.hidden = !visible;
-    if (!visible) return;
+    if (!visible) {
+      hand.display = null;
+      return;
+    }
+    const previous = hand.display ?? clientPoint;
+    const shown = {
+      x: previous.x + (clientPoint.x - previous.x) * DISPLAY_EASING,
+      y: previous.y + (clientPoint.y - previous.y) * DISPLAY_EASING,
+    };
+    hand.display = shown;
     el.dataset.state = state;
-    el.style.transform = `translate3d(${clientPoint.x - layerRect.left}px, ${clientPoint.y - layerRect.top}px, 0)`;
+    el.style.transform = `translate3d(${shown.x - layerRect.left}px, ${shown.y - layerRect.top}px, 0)`;
   }
 
   private slide(slider: HTMLElement, rect: DOMRect, clientX: number): void {

@@ -57,6 +57,25 @@ const loadCalibration = (): DepthCalibration => {
   }
 };
 
+const SILENT_SWITCH_STORAGE_KEY = 'aeolus.ignoreSilentSwitch';
+
+/** 忽略靜音模式：預設開啟；讀取失敗時也視為開啟。 */
+const loadIgnoreSilentSwitch = (): boolean => {
+  try {
+    return localStorage.getItem(SILENT_SWITCH_STORAGE_KEY) !== 'false';
+  } catch {
+    return true;
+  }
+};
+
+const saveIgnoreSilentSwitch = (enabled: boolean): void => {
+  try {
+    localStorage.setItem(SILENT_SWITCH_STORAGE_KEY, String(enabled));
+  } catch {
+    // 無法儲存時僅在本次使用。
+  }
+};
+
 const clearSavedCalibration = (): void => {
   try {
     localStorage.removeItem(CALIBRATION_STORAGE_KEY);
@@ -100,9 +119,17 @@ export const useAeolus = () => {
   const [stringCount, setStringCount] = useState(0);
   /** 鎖定時只能撥弦；預設解開，第一次使用才能建立琴弦。 */
   const [isEditLocked, setEditLocked] = useState(false);
+  const [ignoreSilentSwitch, setIgnoreSilentSwitch] = useState(loadIgnoreSilentSwitch);
 
   // 只讀取初始值建立控制器；之後的變更由下方各自的 effect 同步。
-  const initialSettings = useRef({ scaleId, volume, showSkeleton, pluckReach, calibration });
+  const initialSettings = useRef({
+    scaleId,
+    volume,
+    showSkeleton,
+    pluckReach,
+    calibration,
+    ignoreSilentSwitch,
+  });
 
   // 建立控制器、預載模型、監聽尺寸變化；卸載時完整釋放資源。
   useEffect(() => {
@@ -143,6 +170,7 @@ export const useAeolus = () => {
     controller.setVolume(settings.volume);
     controller.setPluckReach(settings.pluckReach);
     controller.setDepthCalibration(settings.calibration);
+    controller.setIgnoreSilentSwitch(settings.ignoreSilentSwitch);
     controller.setShowSkeleton(settings.showSkeleton);
     controllerRef.current = controller;
 
@@ -205,6 +233,11 @@ export const useAeolus = () => {
   useEffect(() => {
     controllerRef.current?.setEditLocked(isEditLocked);
   }, [isEditLocked]);
+
+  useEffect(() => {
+    controllerRef.current?.setIgnoreSilentSwitch(ignoreSilentSwitch);
+    saveIgnoreSilentSwitch(ignoreSilentSwitch);
+  }, [ignoreSilentSwitch]);
 
   const toggleEditLock = useCallback(() => setEditLocked((locked) => !locked), []);
 
@@ -293,6 +326,8 @@ export const useAeolus = () => {
       pluckReach,
       setPluckReach,
       nearnessMeterRef,
+      ignoreSilentSwitch,
+      setIgnoreSilentSwitch,
       calibrateNear,
       calibrateFar,
       resetCalibration,

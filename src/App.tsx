@@ -2,10 +2,12 @@ import { AeolusStage } from './components/AeolusStage';
 import { ControlPanel } from './components/ControlPanel';
 import { LockToggle } from './components/LockToggle';
 import { useAeolus } from './hooks/useAeolus';
+import { usePwaUpdate } from './pwa/usePwaUpdate';
 
 const App = () => {
   const { refs, status, error, start, stringCount, isEditLocked, toggleEditLock, settings } =
     useAeolus();
+  const pwa = usePwaUpdate();
   const isRunning = status === 'running';
   const hint =
     !isRunning || stringCount > 0
@@ -32,7 +34,7 @@ const App = () => {
       {isRunning && (
         <>
           <LockToggle locked={isEditLocked} onToggle={toggleEditLock} hidden={settings.isPanelOpen} />
-          <ControlPanel settings={settings} />
+          <ControlPanel settings={settings} pwa={pwa} />
         </>
       )}
       {/* 手勢游標圖層：位於所有介面之上，設定面板開啟時也看得到手指位置。 */}
