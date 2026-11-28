@@ -6,6 +6,7 @@ import { PinchDetector, type PinchState } from './gestures/PinchDetector';
 import { StringDraft, type DraftSnapshot } from './gestures/StringDraft';
 import { StringGrab } from './gestures/StringGrab';
 import { ThreeFingerDetector, type ThreeFingerState } from './gestures/ThreeFingerDetector';
+import { TwoFingerDetector, type TwoFingerState } from './gestures/TwoFingerDetector';
 import type { IAudioEngine } from './interfaces/IAudioEngine';
 import type { IHandTracker } from './interfaces/IHandTracker';
 import type { IRenderer } from './interfaces/IRenderer';
@@ -33,11 +34,6 @@ export interface AeolusOptions {
   readonly physics?: StringPhysicsConfig;
   /** 畫面上同時存在的琴弦上限，超過時移除最舊的一根。 */
   readonly maxStrings?: number;
-  /**
-   * 設定開啟時手部移動的放大倍率：鏡頭畫面中間 1/gain 的範圍對應整個螢幕，
-   * 手不必伸到邊緣就能指到角落。
-   */
-  readonly menuCursorGain?: number;
   /** 琴弦數量變動時通知（低頻，可安全寫入 React state）。 */
   readonly onStringCountChange?: (count: number) => void;
   /**
@@ -53,8 +49,6 @@ export interface AeolusOptions {
 }
 
 const DEFAULT_MAX_STRINGS = 12;
-/** 鏡頭畫面中間 60% 對應整個螢幕。 */
-const DEFAULT_MENU_CURSOR_GAIN = 1 / 0.6;
 /** 撥弦距離預設值（0 只有很近才撥 ~ 1 不限制）。 */
 export const DEFAULT_PLUCK_REACH = 1;
 const MS_PER_SECOND = 1000;
@@ -99,6 +93,7 @@ export class AeolusController {
   private readonly previousErasePoints = new Map<string, { point: Point; timeMs: number }>();
   private readonly pinchDetector = new PinchDetector();
   private readonly threeFingerDetector = new ThreeFingerDetector();
+  private readonly twoFingerDetector = new TwoFingerDetector();
   private readonly depthEstimator = new HandDepthEstimator();
   private readonly cursorSmoother = new HandPointSmoother();
   private pluckReach = DEFAULT_PLUCK_REACH;
@@ -117,7 +112,6 @@ export class AeolusController {
   private disposed = false;
   private readonly physics: StringPhysicsConfig;
   private readonly maxStrings: number;
-  private readonly menuCursorGain: number;
   private readonly onStringCountChange?: (count: number) => void;
   private readonly onCursors?: (cursors: readonly HandCursor[], nowMs: number) => void;
   private readonly onNearness?: (nearness: number | null) => void;
@@ -130,7 +124,6 @@ export class AeolusController {
     this.scale = scale;
     this.physics = options.physics ?? DEFAULT_STRING_PHYSICS;
     this.maxStrings = options.maxStrings ?? DEFAULT_MAX_STRINGS;
-    this.menuCursorGain = options.menuCursorGain ?? DEFAULT_MENU_CURSOR_GAIN;
     this.onStringCountChange = options.onStringCountChange;
     this.onCursors = options.onCursors;
     this.onNearness = options.onNearness;
@@ -163,6 +156,7 @@ export class AeolusController {
     this.hands = [];
     this.pinchDetector.reset();
     this.threeFingerDetector.reset();
+    this.twoFingerDetector.reset();
     this.depthEstimator.reset();
     this.cursorSmoother.reset();
     this.resetPlayState();
@@ -281,8 +275,9 @@ export class AeolusController {
     const projected = this.detectHands(nowMs);
     const pinches = this.pinchDetector.update(projected);
     const erasers = this.threeFingerDetector.update(projected);
+    const scrollers = this.twoFingerDetector.update(projected);
     this.hands = projected.map((hand) => this.classifyHand(hand, pinches, erasers));
-    this.onCursors?.(this.buildCursors(nowMs), nowMs);
+    this.onCursors?.(this.buildCursors(nowMs, scrollers), nowMs);
     this.reportNearness();
 
     if (this.mode === 'play') {
@@ -337,13 +332,16 @@ export class AeolusController {
   }
 
   /**
-   * 介面游標：使用食指指尖，經 One Euro 濾波去抖。
-   * 選單模式只追蹤一隻手（先出現的那隻，離開畫面後才換手），並以畫面中心放大移動範圍；
-   * 捏合時指尖的位移由介面層「捏合期間鎖定目標」處理。
+   * 介面游標：使用食指指尖，經 One Euro 濾波去抖；與演奏畫面的紅點位置一致（不放大）。
+   * 選單模式只追蹤一隻手（先出現的那隻，離開畫面後才換手），並回報兩指併攏（捲動）。
+   * 捏合時指尖的位移由介面層「捏合期間凍結游標、鎖定目標」處理。
    */
-  private buildCursors(nowMs: number): HandCursor[] {
-    const canvas = this.deps.renderer.viewport;
-    const hands = this.mode === 'menu' ? this.menuHands() : this.hands;
+  private buildCursors(
+    nowMs: number,
+    scrollers: ReadonlyMap<string, TwoFingerState>,
+  ): HandCursor[] {
+    const inMenu = this.mode === 'menu';
+    const hands = inMenu ? this.menuHands() : this.hands;
     const ids = new Set<string>();
     const cursors: HandCursor[] = [];
 
@@ -351,11 +349,12 @@ export class AeolusController {
       const tip = hand.points[INDEX_FINGER_TIP];
       if (!tip) continue;
       ids.add(hand.id);
-      const smoothed = this.cursorSmoother.smooth(hand.id, tip, nowMs);
+      const isPinching = hand.mode === 'pinch';
       cursors.push({
         handId: hand.id,
-        point: this.mode === 'menu' ? this.amplify(smoothed, canvas) : smoothed,
-        isPinching: hand.mode === 'pinch',
+        point: this.cursorSmoother.smooth(hand.id, tip, nowMs),
+        isPinching,
+        isScrolling: inMenu && !isPinching && (scrollers.get(hand.id)?.isActive ?? false),
       });
     }
     this.cursorSmoother.retain(ids);
@@ -367,15 +366,6 @@ export class AeolusController {
     const current = this.hands.find((hand) => hand.id === this.menuHandId) ?? this.hands[0];
     this.menuHandId = current?.id ?? null;
     return current ? [current] : [];
-  }
-
-  private amplify(point: Point, canvas: Size): Point {
-    const cx = canvas.width / 2;
-    const cy = canvas.height / 2;
-    return {
-      x: clamp(cx + (point.x - cx) * this.menuCursorGain, 0, canvas.width),
-      y: clamp(cy + (point.y - cy) * this.menuCursorGain, 0, canvas.height),
-    };
   }
 
   /** 回報最靠近鏡頭那隻手的遠近度，供設定面板即時顯示。 */

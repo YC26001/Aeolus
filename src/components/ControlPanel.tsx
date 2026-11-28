@@ -8,6 +8,7 @@ import {
   type AeolusSettings,
 } from '../hooks/useAeolus';
 import type { PwaUpdate, UpdateStatus } from '../pwa/usePwaUpdate';
+import { GESTURE_SCROLL_ATTR } from '../ui/GesturePointerBridge';
 import { DwellButton, GESTURE_HOVER } from './DwellButton';
 
 interface ControlPanelProps {
@@ -296,7 +297,8 @@ export const ControlPanel = ({ settings, pwa }: ControlPanelProps & { pwa: PwaUp
         aria-modal="true"
         aria-label="演奏設定"
         aria-hidden={!isPanelOpen}
-        className={`absolute inset-0 z-40 overflow-y-auto bg-slate-950/90 backdrop-blur-xl transition-opacity duration-200 ${
+        {...(isPanelOpen ? { [GESTURE_SCROLL_ATTR]: '' } : {})}
+        className={`absolute inset-0 z-40 overflow-y-auto overscroll-contain bg-slate-950/90 backdrop-blur-xl transition-opacity duration-200 ${
           isPanelOpen ? 'opacity-100' : 'pointer-events-none opacity-0'
         }`}
       >
@@ -305,7 +307,7 @@ export const ControlPanel = ({ settings, pwa }: ControlPanelProps & { pwa: PwaUp
             <div>
               <h1 className="text-2xl font-light tracking-[0.25em] text-sky-100">設定</h1>
               <p className="mt-1 text-xs text-slate-400">
-                捏合即點擊，捏住滑桿可拖動；停在右上角按鈕 {dwellSeconds} 秒關閉
+                捏合即點擊，捏住滑桿可拖動，食指與中指併攏上下移動可捲動；停在右上角按鈕 {dwellSeconds} 秒關閉
               </p>
             </div>
           </header>

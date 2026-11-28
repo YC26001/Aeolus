@@ -51,6 +51,8 @@ export interface HandCursor {
   readonly handId: string;
   readonly point: Point;
   readonly isPinching: boolean;
+  /** 食指與中指併攏（設定頁捲動）。 */
+  readonly isScrolling: boolean;
 }
 
 /** 渲染單根琴弦（任意角度線段）所需的唯讀快照。 */
