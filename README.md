@@ -4,9 +4,10 @@
 
 - **建立琴弦**：畫面一開始沒有琴弦。雙手各自捏合（拇指＋食指）並拉開會顯示預覽，放開後琴弦就固定在該位置（任意角度）。長度對應目前音階的音符，越長越低；長度以「該方向能拉到的最長距離」為基準，直向手機橫拉也能涵蓋完整音域。
 - **撥奏**：食指劃過任一琴弦發聲。最多 12 條。
-- **撥弦距離**：以手掌在畫面中的大小估算手與鏡頭的遠近，可在設定用滑桿限制「多近才會撥響」，太遠時游標變成灰色空心圈、劃過不發聲。設定中的距離條即時顯示目前手的位置，方便校正。
-- **刪除**：單手捏住琴弦（琴弦會跟著手移動），甩出或拖到畫面邊緣的紅色區域後放開即刪除；在中間放開則彈回原位。
-- **設定**：食指停在右下角設定按鈕上 2 秒開啟（也可直接點擊）。設定開啟時不會建立／撥奏琴弦，捏合即點擊、捏住音量條可拖動、捏合空白處關閉；游標靠近按鈕會自動吸附，捏合期間鎖定目標。
+- **移動**：單手捏住琴弦拖動，放開後停在新位置；移動不到 5px 視為沒有移動。
+- **刪除**：食指、中指、無名指伸直併攏、小指彎起，劃過琴弦即刪除（小指彎起的條件可避免手掌攤平時誤刪）。
+- **撥弦距離**：以手掌大小（手腕到三個指根取最長，降低傾斜影響）估算遠近，依 1/大小 線性對應到近點～遠點（預設約 10～50 公分）。設定中可用滑桿限制多近才會撥響，並以「設為最近／設為最遠」依自己的鏡頭與手校正；太遠時游標變成灰色空心圈、劃過不發聲。
+- **設定**：右上角按鈕，游標吸附後停留 2 秒開啟或關閉（也可直接點擊）。開啟後為全畫面大按鈕版面：捏合即點擊、捏住滑桿拖動；手部移動放大（鏡頭中間 60% 對應全螢幕），游標固定取拇指與食指中點並經 One Euro 濾波去抖。設定開啟時不會建立、撥奏、移動或刪除琴弦。
 
 **技術**：React + TypeScript + Vite · Tailwind CSS · MediaPipe HandLandmarker · Web Audio API · Canvas 2D
 
@@ -28,13 +29,14 @@ src/core/            純 TypeScript，所有 60fps 狀態都在這裡（不進 R
 ├── constants/       手部節點常數、音階頻率表
 ├── audio/           WebAudioSynth：三角波 + 泛音 + 指數衰減撥弦音
 ├── vision/          MediaPipeTracker、CameraSource
-├── gestures/        PinchDetector（以手掌尺寸正規化，含遲滯）、HandDepthEstimator（手掌大小→遠近度，平滑＋遲滯）、StringDraft（拉弦預覽）、StringGrab（單手抓弦、甩出／拖出刪除）
-├── physics/         VirtualString（比例座標線段、阻尼震動）、StringMotion（平移／彈回／飛出淡出）、geometry（線段相交、點到線段距離）
+├── gestures/        PinchDetector / ThreeFingerDetector（以手掌尺寸正規化，含遲滯）、HandDepthEstimator（遠近度＋校正）、
+│                    OneEuroFilter（游標濾波）、StringDraft（拉弦預覽）、StringGrab（單手抓弦移動）
+├── physics/         VirtualString（比例座標線段、阻尼震動）、StringMotion（平移／彈回／刪除淡出）、geometry（線段相交、點到線段距離）
 ├── renderer/        CanvasRenderer：object-fit cover 換算、鏡像、骨架、貝茲琴弦
 └── AeolusController 依賴注入協調各模組
 src/ui/              GesturePointerBridge：手勢游標 → DOM（停留觸發、捏合點擊、拖動滑桿），直接寫 DOM 不經 React state
 src/hooks/useAeolus  以 useRef 持有控制器，只把低頻 UI 狀態放進 useState
-src/components/      AeolusStage（舞台 + 啟動遮罩）、ControlPanel（桌機浮動列 / 手機抽屜）
+src/components/      AeolusStage（舞台 + 啟動遮罩）、ControlPanel（右上角開關 + 全畫面手勢設定）
 ```
 
 ### 座標對齊

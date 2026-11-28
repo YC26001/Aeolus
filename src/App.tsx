@@ -17,7 +17,7 @@ const App = () => {
         onStart={start}
       />
       {showHint && (
-        <p className="pointer-events-none absolute inset-x-4 top-[max(1rem,env(safe-area-inset-top))] z-20 mx-auto w-fit rounded-full border border-white/10 bg-slate-950/60 px-4 py-2 text-center text-sm text-slate-200 backdrop-blur-md">
+        <p className="pointer-events-none absolute inset-x-4 bottom-[max(1.5rem,env(safe-area-inset-bottom))] z-20 mx-auto w-fit rounded-full border border-white/10 bg-slate-950/60 px-4 py-2 text-center text-sm text-slate-200 backdrop-blur-md">
           雙手捏合後拉開再放開，建立琴弦
         </p>
       )}

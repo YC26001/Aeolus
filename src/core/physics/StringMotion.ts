@@ -4,8 +4,8 @@ import type { Point } from '../types';
  * 琴弦整體位移的狀態：
  *   rest       靜止於原位
  *   held       被單手捏住，跟著手移動
- *   returning  放開後彈回原位
- *   flying     被甩出／拖出畫面，沿速度方向飛出並淡出
+ *   returning  放開但移動太少，彈回原位
+ *   flying     被刪除，沿劃過方向飛出並淡出
  */
 export type MotionMode = 'rest' | 'held' | 'returning' | 'flying';
 
@@ -66,6 +66,12 @@ export class StringMotion {
 
   release(): void {
     this.mode = 'returning';
+  }
+
+  /** 位移已併入琴弦本身的位置：歸零並回到靜止。 */
+  settle(): void {
+    this.offsetPx = ORIGIN;
+    this.mode = 'rest';
   }
 
   launch(velocity: Point): void {

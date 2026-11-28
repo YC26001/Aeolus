@@ -5,6 +5,41 @@
   font-family: ui-sans-serif, system-ui, -apple-system, 'Segoe UI', 'Noto Sans TC', sans-serif;
 }
 
+/* 手勢用大尺寸滑桿：粗軌道 + 大拇指頭，捏住拖動時容易對準。 */
+.gesture-range {
+  appearance: none;
+  -webkit-appearance: none;
+  background: transparent;
+  cursor: pointer;
+}
+.gesture-range::-webkit-slider-runnable-track {
+  height: 0.75rem;
+  border-radius: 9999px;
+  background: rgb(255 255 255 / 0.12);
+}
+.gesture-range::-moz-range-track {
+  height: 0.75rem;
+  border-radius: 9999px;
+  background: rgb(255 255 255 / 0.12);
+}
+.gesture-range::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  width: 2.25rem;
+  height: 2.25rem;
+  margin-top: -0.75rem;
+  border-radius: 9999px;
+  background: rgb(186 230 253);
+  box-shadow: 0 0 18px rgb(56 189 248 / 0.8);
+}
+.gesture-range::-moz-range-thumb {
+  width: 2.25rem;
+  height: 2.25rem;
+  border: none;
+  border-radius: 9999px;
+  background: rgb(186 230 253);
+  box-shadow: 0 0 18px rgb(56 189 248 / 0.8);
+}
+
 html,
 body,
 #root {

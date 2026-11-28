@@ -4,43 +4,26 @@ import type { Point, Size } from '../types';
 export interface StringGrabConfig {
   /** 捏合點距離琴弦多近才能抓住（CSS px）。 */
   readonly grabRadius: number;
-  /** 放開時手速超過此值（px/秒）視為甩出。 */
-  readonly throwSpeed: number;
-  /** 邊緣刪除區寬度：畫布短邊的比例。 */
-  readonly edgeZoneRatio: number;
-  /** 邊緣刪除區最小寬度（CSS px）。 */
-  readonly minEdgeZonePx: number;
-  /** 計算手速使用的時間窗（毫秒）。 */
-  readonly velocityWindowMs: number;
-  /** 拖出畫面刪除時，若手速太慢則以此速度（px/秒）往外飛。 */
-  readonly exitSpeed: number;
+  /** 放開時移動距離小於此值（CSS px）視為沒有移動，琴弦彈回原位。 */
+  readonly moveThreshold: number;
 }
 
 export const DEFAULT_STRING_GRAB: StringGrabConfig = {
   grabRadius: 40,
-  throwSpeed: 1600,
-  edgeZoneRatio: 0.1,
-  minEdgeZonePx: 48,
-  velocityWindowMs: 120,
-  exitSpeed: 1400,
+  moveThreshold: 5,
 };
 
-interface Sample {
-  readonly point: Point;
-  readonly timeMs: number;
-}
-
-const ORIGIN: Point = { x: 0, y: 0 };
-
 /**
- * 單手捏住琴弦：琴弦跟著手平移；放開時若在畫面邊緣刪除區內、
- * 或手速超過門檻（甩出），則琴弦飛出並刪除，否則彈回原位。
+ * 單手捏住琴弦並拖動：琴弦跟著手平移，放開後留在新位置。
+ * 移動距離不到門檻時視為沒有移動（避免捏一下、手抖就讓琴弦偏移）。
  */
 export class StringGrab {
   private target: VirtualString | null = null;
   private owner: string | null = null;
-  private origin: Point = ORIGIN;
-  private samples: Sample[] = [];
+  /** 抓取時的手位置減去琴弦當下的位移，之後位移 = 手位置 - origin。 */
+  private origin: Point = { x: 0, y: 0 };
+  private startPoint: Point = { x: 0, y: 0 };
+  private lastPoint: Point = { x: 0, y: 0 };
 
   constructor(private readonly config: StringGrabConfig = DEFAULT_STRING_GRAB) {}
 
@@ -75,45 +58,31 @@ export class StringGrab {
     return best;
   }
 
-  begin(string: VirtualString, handId: string, point: Point, nowMs: number): void {
+  begin(string: VirtualString, handId: string, point: Point): void {
     this.target = string;
     this.owner = handId;
     // 從琴弦目前位置（可能仍在彈回途中）接手，避免跳動。
     const current = string.motion.offset;
     this.origin = { x: point.x - current.x, y: point.y - current.y };
-    this.samples = [{ point, timeMs: nowMs }];
+    this.startPoint = point;
+    this.lastPoint = point;
     string.motion.hold(current);
   }
 
-  move(point: Point, nowMs: number): void {
+  move(point: Point): void {
     if (!this.target) return;
+    this.lastPoint = point;
     this.target.motion.hold({ x: point.x - this.origin.x, y: point.y - this.origin.y });
-    this.samples.push({ point, timeMs: nowMs });
-    const cutoff = nowMs - this.config.velocityWindowMs;
-    while (this.samples.length > 2 && this.samples[0].timeMs < cutoff) this.samples.shift();
   }
 
-  edgeZoneSize(canvas: Size): number {
-    return Math.max(
-      this.config.minEdgeZonePx,
-      Math.min(canvas.width, canvas.height) * this.config.edgeZoneRatio,
-    );
-  }
-
-  /** 此刻放開是否會刪除。 */
-  isArmed(canvas: Size): boolean {
-    return this.isInEdgeZone(canvas) || this.speed() >= this.config.throwSpeed;
-  }
-
-  /** 結束抓取，回傳是否刪除（刪除時琴弦開始飛出）。 */
-  release(canvas: Size): boolean {
+  /** 放開：移動超過門檻則固定在新位置，否則彈回。 */
+  release(canvas: Size): void {
     const string = this.target;
-    if (!string) return false;
-    const armed = this.isArmed(canvas);
-    if (armed) string.motion.launch(this.exitVelocity(canvas));
+    if (!string) return;
+    const moved = Math.hypot(this.lastPoint.x - this.startPoint.x, this.lastPoint.y - this.startPoint.y);
+    if (moved >= this.config.moveThreshold) string.commitOffset(canvas);
     else string.motion.release();
     this.reset();
-    return armed;
   }
 
   /** 取消抓取（例如另一手也捏合要建立琴弦）：彈回原位。 */
@@ -125,42 +94,5 @@ export class StringGrab {
   private reset(): void {
     this.target = null;
     this.owner = null;
-    this.samples = [];
-  }
-
-  private get lastPoint(): Point | null {
-    return this.samples.at(-1)?.point ?? null;
-  }
-
-  private isInEdgeZone(canvas: Size): boolean {
-    const p = this.lastPoint;
-    if (!p) return false;
-    const zone = this.edgeZoneSize(canvas);
-    return p.x < zone || p.y < zone || p.x > canvas.width - zone || p.y > canvas.height - zone;
-  }
-
-  private velocity(): Point {
-    const first = this.samples[0];
-    const last = this.samples.at(-1);
-    if (!first || !last || last.timeMs <= first.timeMs) return ORIGIN;
-    const seconds = (last.timeMs - first.timeMs) / 1000;
-    return { x: (last.point.x - first.point.x) / seconds, y: (last.point.y - first.point.y) / seconds };
-  }
-
-  private speed(): number {
-    const v = this.velocity();
-    return Math.hypot(v.x, v.y);
-  }
-
-  /** 甩出用手速；拖到邊緣但手速不足時，從畫面中心往手的方向飛出。 */
-  private exitVelocity(canvas: Size): Point {
-    const v = this.velocity();
-    const speed = Math.hypot(v.x, v.y);
-    if (speed >= this.config.exitSpeed) return v;
-    const p = this.lastPoint ?? ORIGIN;
-    const dx = p.x - canvas.width / 2;
-    const dy = p.y - canvas.height / 2;
-    const length = Math.hypot(dx, dy) || 1;
-    return { x: (dx / length) * this.config.exitSpeed, y: (dy / length) * this.config.exitSpeed };
   }
 }

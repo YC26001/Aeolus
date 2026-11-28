@@ -2,7 +2,7 @@ import type { HandCursor, Point } from '../core/types';
 
 /**
  * 介面元素以 data 屬性宣告可用的手勢：
- *   data-gesture="dwell"   食指停留觸發（選單開啟時也接受捏合點擊）
+ *   data-gesture="dwell"   游標吸附後停留觸發（只接受停留，不接受捏合）
  *   data-gesture="press"   選單開啟時，捏合 = 點擊
  *   data-gesture="slider"  選單開啟時，捏住後左右拖動；需搭配 data-gesture-slider="<id>"
  *   data-gesture-snap="false"  不參與吸附（例如全螢幕背景），只在沒有吸附目標時作為後備
@@ -138,11 +138,12 @@ export class GesturePointerBridge {
       if (target && kind === 'dwell' && !cursor.isPinching) dwellCandidate ??= target;
       if (target && (this.menuOpen || kind === 'dwell')) nextHovered.add(target);
 
+      // 停留目標（設定開關）只接受停留觸發，捏合不會誤關設定。
       if (this.menuOpen && target && pinchStarted) {
         if (kind === 'slider') {
           hand.dragging = target;
           this.slide(target, target.getBoundingClientRect(), finger.x);
-        } else {
+        } else if (kind === 'press') {
           target.click();
         }
       }

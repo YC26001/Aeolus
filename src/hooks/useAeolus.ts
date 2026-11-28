@@ -2,6 +2,11 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { AeolusController, DEFAULT_PLUCK_REACH } from '../core/AeolusController';
 import { WebAudioSynth } from '../core/audio/WebAudioSynth';
 import { DEFAULT_SCALE_ID, findScale } from '../core/constants/scales';
+import {
+  DEFAULT_DEPTH_CALIBRATION,
+  isValidCalibration,
+  type DepthCalibration,
+} from '../core/gestures/HandDepthEstimator';
 import { CanvasRenderer } from '../core/renderer/CanvasRenderer';
 import { CameraError, CameraSource } from '../core/vision/CameraSource';
 import { MediaPipeTracker } from '../core/vision/MediaPipeTracker';
@@ -25,6 +30,31 @@ const AUDIO_ERROR = '無法啟動音效，請確認瀏覽器支援 Web Audio。'
 const toMessage = (error: unknown): string =>
   error instanceof CameraError ? error.message : '啟動失敗，請重新整理頁面再試一次。';
 
+const CALIBRATION_STORAGE_KEY = 'aeolus.depthCalibration';
+const CALIBRATION_NO_HAND = '沒有偵測到手，請把手放進畫面再試一次。';
+const CALIBRATION_TOO_CLOSE = '最近與最遠的位置太接近，請拉開前後距離後再設定。';
+
+/** 校正值只是單機便利設定：讀寫失敗（隱私模式等）時退回預設值。 */
+const loadCalibration = (): DepthCalibration => {
+  try {
+    const raw = localStorage.getItem(CALIBRATION_STORAGE_KEY);
+    if (!raw) return DEFAULT_DEPTH_CALIBRATION;
+    const parsed = JSON.parse(raw) as Partial<DepthCalibration>;
+    const candidate = { nearSize: Number(parsed.nearSize), farSize: Number(parsed.farSize) };
+    return isValidCalibration(candidate) ? candidate : DEFAULT_DEPTH_CALIBRATION;
+  } catch {
+    return DEFAULT_DEPTH_CALIBRATION;
+  }
+};
+
+const saveCalibration = (calibration: DepthCalibration): void => {
+  try {
+    localStorage.setItem(CALIBRATION_STORAGE_KEY, JSON.stringify(calibration));
+  } catch {
+    // 無法儲存時僅在本次使用。
+  }
+};
+
 /**
  * React 與 AeolusController 的橋接層。
  * 控制器與手勢介面橋接器存在 useRef 中；React state 只保存低頻 UI 狀態。
@@ -45,12 +75,14 @@ export const useAeolus = () => {
   const [scaleId, setScaleId] = useState(DEFAULT_SCALE_ID);
   const [volume, setVolume] = useState(DEFAULT_VOLUME);
   const [pluckReach, setPluckReach] = useState(DEFAULT_PLUCK_REACH);
+  const [calibration, setCalibration] = useState<DepthCalibration>(loadCalibration);
+  const [calibrationMessage, setCalibrationMessage] = useState<string | null>(null);
   const [showSkeleton, setShowSkeleton] = useState(true);
   const [isPanelOpen, setPanelOpen] = useState(false);
   const [stringCount, setStringCount] = useState(0);
 
   // 只讀取初始值建立控制器；之後的變更由下方各自的 effect 同步。
-  const initialSettings = useRef({ scaleId, volume, showSkeleton, pluckReach });
+  const initialSettings = useRef({ scaleId, volume, showSkeleton, pluckReach, calibration });
 
   // 建立控制器、預載模型、監聽尺寸變化；卸載時完整釋放資源。
   useEffect(() => {
@@ -90,6 +122,7 @@ export const useAeolus = () => {
     );
     controller.setVolume(settings.volume);
     controller.setPluckReach(settings.pluckReach);
+    controller.setDepthCalibration(settings.calibration);
     controller.setShowSkeleton(settings.showSkeleton);
     controllerRef.current = controller;
 
@@ -145,6 +178,38 @@ export const useAeolus = () => {
     controllerRef.current?.setPluckReach(pluckReach);
   }, [pluckReach]);
 
+  useEffect(() => {
+    controllerRef.current?.setDepthCalibration(calibration);
+    saveCalibration(calibration);
+  }, [calibration]);
+
+  /** 以目前手的位置設定近點或遠點；結果不合理時保留原值並提示。 */
+  const calibrate = useCallback(
+    (which: 'near' | 'far') => {
+      const size = controllerRef.current?.captureDepthSample() ?? null;
+      if (size === null) {
+        setCalibrationMessage(CALIBRATION_NO_HAND);
+        return;
+      }
+      const next =
+        which === 'near' ? { ...calibration, nearSize: size } : { ...calibration, farSize: size };
+      if (!isValidCalibration(next)) {
+        setCalibrationMessage(CALIBRATION_TOO_CLOSE);
+        return;
+      }
+      setCalibration(next);
+      setCalibrationMessage(which === 'near' ? '已設定最近位置。' : '已設定最遠位置。');
+    },
+    [calibration],
+  );
+
+  const calibrateNear = useCallback(() => calibrate('near'), [calibrate]);
+  const calibrateFar = useCallback(() => calibrate('far'), [calibrate]);
+  const resetCalibration = useCallback(() => {
+    setCalibration(DEFAULT_DEPTH_CALIBRATION);
+    setCalibrationMessage('已恢復預設（約 10～50 公分）。');
+  }, []);
+
   // 設定開啟時：不建立／撥奏／刪除琴弦，捏合改為點擊介面。
   useEffect(() => {
     controllerRef.current?.setInteractionMode(isPanelOpen ? 'menu' : 'play');
@@ -199,6 +264,13 @@ export const useAeolus = () => {
       pluckReach,
       setPluckReach,
       nearnessMeterRef,
+      calibrateNear,
+      calibrateFar,
+      resetCalibration,
+      calibrationMessage,
+      isCalibrated:
+        calibration.nearSize !== DEFAULT_DEPTH_CALIBRATION.nearSize ||
+        calibration.farSize !== DEFAULT_DEPTH_CALIBRATION.farSize,
       showSkeleton,
       setShowSkeleton,
       isPanelOpen,

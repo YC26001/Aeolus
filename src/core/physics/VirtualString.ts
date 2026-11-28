@@ -58,10 +58,10 @@ export class VirtualString {
 
   constructor(
     readonly note: Note,
-    /** 端點 A（0~1，相對於畫布寬高）。 */
-    private readonly start: NormalizedPoint,
+    /** 端點 A（0~1，相對於畫布寬高）。移動琴弦時會更新。 */
+    private start: NormalizedPoint,
     /** 端點 B（0~1，相對於畫布寬高）。 */
-    private readonly end: NormalizedPoint,
+    private end: NormalizedPoint,
     /** 0~1，音高在音階中的相對位置。 */
     private readonly pitch: number,
     private readonly physics: StringPhysicsConfig = DEFAULT_STRING_PHYSICS,
@@ -76,6 +76,16 @@ export class VirtualString {
     };
   }
 
+  /** 把目前的平移併入端點（轉回畫布比例），琴弦就此停在新位置。 */
+  commitOffset(canvas: Size): void {
+    const { x: dx, y: dy } = this.motion.offset;
+    const rx = dx / Math.max(canvas.width, 1);
+    const ry = dy / Math.max(canvas.height, 1);
+    this.start = { x: this.start.x + rx, y: this.start.y + ry };
+    this.end = { x: this.end.x + rx, y: this.end.y + ry };
+    this.motion.settle();
+  }
+
   distanceTo(point: Point, canvas: Size): number {
     const { a, b } = this.getEndpoints(canvas);
     return distanceToSegment(point, a, b);
@@ -88,6 +98,13 @@ export class VirtualString {
     this.direction = 1;
     this.pluckRatio = CENTER_RATIO;
     this.ignoreUntilMs = nowMs + guardMs;
+  }
+
+  /** 軌跡 previous→current 是否穿越此弦（不改變狀態，用於刪除判定）。 */
+  isCrossedBy(previous: Point, current: Point, canvas: Size): boolean {
+    if (!this.motion.isInteractive) return false;
+    const { a, b } = this.getEndpoints(canvas);
+    return segmentCrossing(a, b, previous, current) !== null;
   }
 
   /** 判斷指尖從 previous 移到 current 的軌跡是否穿越此弦，穿越則激發震動。 */
