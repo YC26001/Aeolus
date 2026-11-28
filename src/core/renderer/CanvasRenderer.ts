@@ -1,6 +1,7 @@
 import { HAND_CONNECTIONS, INDEX_FINGER_TIP } from '../constants/landmarks';
 import type { IRenderer } from '../interfaces/IRenderer';
 import type {
+  DeleteZoneVisual,
   DraftVisual,
   NormalizedPoint,
   Point,
@@ -76,8 +77,15 @@ const THEME = {
   fingertip: '#f43f5e',
   fingertipGlow: 'rgba(244, 63, 94, 0.9)',
   pinchCursor: 'rgba(125, 211, 252, 0.95)',
-  eraseCursor: 'rgba(251, 113, 133, 1)',
+  heldString: 'rgba(240, 249, 255, 1)',
+  doomedString: 'rgba(251, 113, 133, 1)',
+  deleteZone: '251, 113, 133',
 } as const;
+
+const HELD_EXTRA_WIDTH = 2;
+const HELD_GLOW = 30;
+const DELETE_ZONE_ALPHA_IDLE = 0.18;
+const DELETE_ZONE_ALPHA_ARMED = 0.5;
 
 /** 琴弦顏色依音高由天藍（低音）漸變到桃紅（高音）。 */
 const HUE_LOW = 199;
@@ -109,8 +117,6 @@ const JOINT_RADIUS = 3;
 const FINGERTIP_RADIUS = 9;
 const FINGERTIP_GLOW = 24;
 const PINCH_CURSOR_RADIUS = 12;
-const ERASE_CURSOR_RADIUS = 18;
-const ERASE_CROSS_RATIO = 0.45;
 const CURSOR_LINE_WIDTH = 3;
 const FULL_CIRCLE = Math.PI * 2;
 
@@ -170,6 +176,7 @@ export class CanvasRenderer implements IRenderer {
     ctx.fillRect(0, 0, width, height);
 
     if (scene.video) this.drawVideo(scene.video);
+    if (scene.deleteZone) this.drawDeleteZone(scene.deleteZone);
 
     for (const string of scene.strings) this.drawString(string);
     if (scene.draft) this.drawDraft(scene.draft);
@@ -222,14 +229,21 @@ export class CanvasRenderer implements IRenderer {
       x: a.x + (b.x - a.x) * string.pluckRatio,
       y: a.y + (b.y - a.y) * string.pluckRatio,
     };
-    const color = pitchColor(pitch, IDLE_ALPHA + (1 - IDLE_ALPHA) * energy);
+    const held = string.highlight !== 'none';
+    const color =
+      string.highlight === 'doomed'
+        ? THEME.doomedString
+        : string.highlight === 'held'
+          ? THEME.heldString
+          : pitchColor(pitch, IDLE_ALPHA + (1 - IDLE_ALPHA) * energy);
 
     ctx.save();
+    ctx.globalAlpha = string.opacity;
     ctx.lineCap = 'round';
-    ctx.lineWidth = STRING_WIDTH + STRING_ACTIVE_EXTRA_WIDTH * energy;
+    ctx.lineWidth = STRING_WIDTH + STRING_ACTIVE_EXTRA_WIDTH * energy + (held ? HELD_EXTRA_WIDTH : 0);
     ctx.strokeStyle = color;
-    ctx.shadowColor = color;
-    ctx.shadowBlur = STRING_GLOW_BASE + STRING_GLOW_ACTIVE * energy;
+    ctx.shadowColor = held ? color : pitchColor(pitch, 1);
+    ctx.shadowBlur = held ? HELD_GLOW : STRING_GLOW_BASE + STRING_GLOW_ACTIVE * energy;
     ctx.beginPath();
     ctx.moveTo(a.x, a.y);
     ctx.quadraticCurveTo(pluck.x + normal.x * offset, pluck.y + normal.y * offset, b.x, b.y);
@@ -244,6 +258,34 @@ export class CanvasRenderer implements IRenderer {
 
     ctx.shadowBlur = 0;
     this.drawLabel(string.label, a, b, normal, STRING_LABEL_SIZE);
+    ctx.restore();
+  }
+
+  /** 抓取琴弦時，四周邊緣以紅色漸層標示刪除區；放開即刪除時加深。 */
+  private drawDeleteZone(zone: DeleteZoneVisual): void {
+    const { ctx } = this;
+    const { width, height } = this.size;
+    const alpha = zone.armed ? DELETE_ZONE_ALPHA_ARMED : DELETE_ZONE_ALPHA_IDLE;
+    const solid = `rgba(${THEME.deleteZone}, ${alpha})`;
+    const clear = `rgba(${THEME.deleteZone}, 0)`;
+    const s = zone.size;
+
+    const edges: Array<[number, number, number, number, number, number, number, number]> = [
+      // 漸層起點 → 終點, 矩形 x, y, w, h
+      [0, 0, 0, s, 0, 0, width, s],
+      [0, height, 0, height - s, 0, height - s, width, s],
+      [0, 0, s, 0, 0, 0, s, height],
+      [width, 0, width - s, 0, width - s, 0, s, height],
+    ];
+
+    ctx.save();
+    for (const [x0, y0, x1, y1, rx, ry, rw, rh] of edges) {
+      const gradient = ctx.createLinearGradient(x0, y0, x1, y1);
+      gradient.addColorStop(0, solid);
+      gradient.addColorStop(1, clear);
+      ctx.fillStyle = gradient;
+      ctx.fillRect(rx, ry, rw, rh);
+    }
     ctx.restore();
   }
 
@@ -331,7 +373,7 @@ export class CanvasRenderer implements IRenderer {
     ctx.restore();
   }
 
-  /** 依手勢模式繪製游標：紅點（撥弦）、藍環（捏合）、紅色 ✕ 圈（刪除）。 */
+  /** 依手勢模式繪製游標：紅點（撥弦）、藍環（捏合）。 */
   private drawCursor(hand: SceneHand): void {
     const { ctx } = this;
     const { cursor } = hand;
@@ -354,23 +396,6 @@ export class CanvasRenderer implements IRenderer {
         ctx.shadowBlur = FINGERTIP_GLOW;
         ctx.beginPath();
         ctx.arc(cursor.x, cursor.y, PINCH_CURSOR_RADIUS, 0, FULL_CIRCLE);
-        ctx.stroke();
-        break;
-      }
-      case 'erase': {
-        const r = ERASE_CURSOR_RADIUS;
-        const c = r * ERASE_CROSS_RATIO;
-        ctx.strokeStyle = THEME.eraseCursor;
-        ctx.lineWidth = CURSOR_LINE_WIDTH;
-        ctx.lineCap = 'round';
-        ctx.shadowColor = THEME.eraseCursor;
-        ctx.shadowBlur = FINGERTIP_GLOW;
-        ctx.beginPath();
-        ctx.arc(cursor.x, cursor.y, r, 0, FULL_CIRCLE);
-        ctx.moveTo(cursor.x - c, cursor.y - c);
-        ctx.lineTo(cursor.x + c, cursor.y + c);
-        ctx.moveTo(cursor.x + c, cursor.y - c);
-        ctx.lineTo(cursor.x - c, cursor.y + c);
         ctx.stroke();
         break;
       }

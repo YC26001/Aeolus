@@ -1,6 +1,7 @@
 import type { Note } from '../constants/scales';
-import type { NormalizedPoint, Point, Size, StringVisual } from '../types';
-import { segmentCrossing } from './geometry';
+import type { NormalizedPoint, Point, Size, StringHighlight, StringVisual } from '../types';
+import { distanceToSegment, segmentCrossing } from './geometry';
+import { StringMotion } from './StringMotion';
 
 /** 琴弦物理參數。可由外部注入以調整手感。 */
 export interface StringPhysicsConfig {
@@ -52,6 +53,8 @@ export class VirtualString {
   private pluckRatio = CENTER_RATIO;
   /** 在此時間之前忽略撥弦（冷卻／剛建立時的保護）。 */
   private ignoreUntilMs = Number.NEGATIVE_INFINITY;
+  /** 被抓取時的整體平移、彈回與飛出。 */
+  readonly motion = new StringMotion();
 
   constructor(
     readonly note: Note,
@@ -64,11 +67,18 @@ export class VirtualString {
     private readonly physics: StringPhysicsConfig = DEFAULT_STRING_PHYSICS,
   ) {}
 
+  /** 目前端點（含抓取／飛出造成的平移）。 */
   getEndpoints(canvas: Size): { a: Point; b: Point } {
+    const { x: dx, y: dy } = this.motion.offset;
     return {
-      a: { x: this.start.x * canvas.width, y: this.start.y * canvas.height },
-      b: { x: this.end.x * canvas.width, y: this.end.y * canvas.height },
+      a: { x: this.start.x * canvas.width + dx, y: this.start.y * canvas.height + dy },
+      b: { x: this.end.x * canvas.width + dx, y: this.end.y * canvas.height + dy },
     };
+  }
+
+  distanceTo(point: Point, canvas: Size): number {
+    const { a, b } = this.getEndpoints(canvas);
+    return distanceToSegment(point, a, b);
   }
 
   /** 直接激發震動（例如建立琴弦當下），並在 guardMs 內忽略撥弦。 */
@@ -80,12 +90,6 @@ export class VirtualString {
     this.ignoreUntilMs = nowMs + guardMs;
   }
 
-  /** 軌跡 previous→current 是否穿越此弦（不改變狀態，用於刪除判定）。 */
-  isCrossedBy(previous: Point, current: Point, canvas: Size): boolean {
-    const { a, b } = this.getEndpoints(canvas);
-    return segmentCrossing(a, b, previous, current) !== null;
-  }
-
   /** 判斷指尖從 previous 移到 current 的軌跡是否穿越此弦，穿越則激發震動。 */
   tryPluck(
     previous: Point,
@@ -94,7 +98,7 @@ export class VirtualString {
     elapsedMs: number,
     nowMs: number,
   ): PluckEvent | null {
-    if (nowMs < this.ignoreUntilMs) return null;
+    if (!this.motion.isInteractive || nowMs < this.ignoreUntilMs) return null;
     const { a, b } = this.getEndpoints(canvas);
     const crossing = segmentCrossing(a, b, previous, current);
     if (!crossing) return null;
@@ -121,6 +125,7 @@ export class VirtualString {
 
   /** 推進物理狀態（dt 為秒）。 */
   update(dtSeconds: number): void {
+    this.motion.update(dtSeconds);
     if (this.amplitude === 0) return;
     this.amplitude *= Math.exp(-this.physics.damping * dtSeconds);
     this.phase += this.physics.angularFrequency * dtSeconds;
@@ -132,7 +137,7 @@ export class VirtualString {
     return this.direction * this.amplitude * Math.cos(this.phase);
   }
 
-  toVisual(canvas: Size): StringVisual {
+  toVisual(canvas: Size, highlight: StringHighlight = 'none'): StringVisual {
     return {
       ...this.getEndpoints(canvas),
       displacement: this.displacement,
@@ -140,6 +145,8 @@ export class VirtualString {
       energy: this.amplitude / this.physics.maxAmplitude,
       pitch: this.pitch,
       label: this.note.name,
+      opacity: this.motion.opacity,
+      highlight,
     };
   }
 }

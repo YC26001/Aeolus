@@ -29,8 +29,11 @@ export interface ProjectedHand {
   readonly points: readonly Point[];
 }
 
-/** 手目前的操作模式：指向（撥弦）、捏合、三指併攏（刪除）。 */
-export type HandMode = 'point' | 'pinch' | 'erase';
+/** 手目前的操作模式：指向（撥弦）、捏合（建立／抓取琴弦、點擊介面）。 */
+export type HandMode = 'point' | 'pinch';
+
+/** 琴弦的強調狀態：被抓住、或放開即會被刪除。 */
+export type StringHighlight = 'none' | 'held' | 'doomed';
 
 /** 主畫面演奏中，或設定面板開啟（手勢只用於操作介面）。 */
 export type InteractionMode = 'play' | 'menu';
@@ -61,6 +64,17 @@ export interface StringVisual {
   /** 0~1，音高在音階中的相對位置，用於顏色。 */
   readonly pitch: number;
   readonly label: string;
+  /** 0~1，飛出刪除時逐漸淡出。 */
+  readonly opacity: number;
+  readonly highlight: StringHighlight;
+}
+
+/** 抓取琴弦時，畫面邊緣的刪除區提示。 */
+export interface DeleteZoneVisual {
+  /** 邊緣刪除區寬度（CSS px）。 */
+  readonly size: number;
+  /** 此刻放開是否會刪除。 */
+  readonly armed: boolean;
 }
 
 /** 雙手捏合拉弦中、尚未放開的預覽。 */
@@ -78,6 +92,7 @@ export interface Scene {
   readonly hands: readonly SceneHand[];
   readonly strings: readonly StringVisual[];
   readonly draft: DraftVisual | null;
+  readonly deleteZone: DeleteZoneVisual | null;
   readonly showSkeleton: boolean;
   /** 選單模式時由介面層在最上層畫游標，畫布不重複繪製。 */
   readonly showCursors: boolean;

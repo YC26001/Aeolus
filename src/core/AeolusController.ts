@@ -2,21 +2,22 @@ import { INDEX_FINGER_TIP } from './constants/landmarks';
 import type { Note, Scale } from './constants/scales';
 import { PinchDetector, type PinchState } from './gestures/PinchDetector';
 import { StringDraft, type DraftSnapshot } from './gestures/StringDraft';
-import { ThreeFingerDetector, type ThreeFingerState } from './gestures/ThreeFingerDetector';
+import { StringGrab } from './gestures/StringGrab';
 import type { IAudioEngine } from './interfaces/IAudioEngine';
 import type { IHandTracker } from './interfaces/IHandTracker';
 import type { IRenderer } from './interfaces/IRenderer';
 import type { IVideoSource } from './interfaces/IVideoSource';
 import { DEFAULT_STRING_PHYSICS, VirtualString, type StringPhysicsConfig } from './physics/VirtualString';
 import type {
+  DeleteZoneVisual,
   DraftVisual,
   HandCursor,
-  HandMode,
   InteractionMode,
   Point,
   ProjectedHand,
   SceneHand,
   Size,
+  StringHighlight,
 } from './types';
 
 export interface AeolusDependencies {
@@ -61,20 +62,22 @@ interface NoteChoice {
  * 只依賴抽象介面（DIP），所有高頻狀態都留在此類別內，不進入 React state。
  *
  * 演奏模式（play）：
- *   雙手捏合拉開放開 → 建立琴弦；食指劃過 → 撥奏；三指併攏劃過 → 刪除該弦。
+ *   雙手捏合拉開放開 → 建立琴弦；食指劃過 → 撥奏；
+ *   單手捏住琴弦 → 抓取，甩出或拖到畫面邊緣放開 → 刪除。
  * 選單模式（menu，設定面板開啟）：
- *   不建立／撥奏／刪除琴弦，手勢只透過 onCursors 操作介面。
+ *   不操作琴弦，手勢只透過 onCursors 操作介面。
  */
 export class AeolusController {
   private strings: VirtualString[] = [];
   private scale: Scale;
   private mode: InteractionMode = 'play';
   private readonly previousTips = new Map<string, Point>();
-  private readonly previousErasePoints = new Map<string, Point>();
   private readonly pinchDetector = new PinchDetector();
-  private readonly threeFingerDetector = new ThreeFingerDetector();
   private readonly draft = new StringDraft();
-  private pinchLostSinceMs: number | null = null;
+  private readonly grab = new StringGrab();
+  private readonly pinchingLastFrame = new Set<string>();
+  private draftLostSinceMs: number | null = null;
+  private grabLostSinceMs: number | null = null;
   private hands: SceneHand[] = [];
   private video: HTMLVideoElement | null = null;
   private frameId: number | null = null;
@@ -124,7 +127,6 @@ export class AeolusController {
     this.video = null;
     this.hands = [];
     this.pinchDetector.reset();
-    this.threeFingerDetector.reset();
     this.resetPlayState();
   }
 
@@ -140,8 +142,9 @@ export class AeolusController {
   }
 
   clearStrings(): void {
+    this.grab.cancel();
     this.strings = [];
-    this.onStringCountChange?.(0);
+    this.notifyStringCount();
     this.renderFrame();
   }
 
@@ -157,7 +160,6 @@ export class AeolusController {
     this.deps.renderer.resize(viewport, devicePixelRatio);
     // 尺寸改變後上一幀座標已失效，避免誤觸發。
     this.previousTips.clear();
-    this.previousErasePoints.clear();
     this.renderFrame();
   }
 
@@ -171,9 +173,11 @@ export class AeolusController {
 
   private resetPlayState(): void {
     this.previousTips.clear();
-    this.previousErasePoints.clear();
+    this.pinchingLastFrame.clear();
     this.draft.reset();
-    this.pinchLostSinceMs = null;
+    this.grab.cancel();
+    this.draftLostSinceMs = null;
+    this.grabLostSinceMs = null;
   }
 
   private startLoop(): void {
@@ -196,18 +200,19 @@ export class AeolusController {
 
     const projected = this.detectHands(nowMs);
     const pinches = this.pinchDetector.update(projected);
-    const erasers = this.threeFingerDetector.update(projected);
-    this.hands = projected.map((hand) => this.classifyHand(hand, pinches, erasers));
+    this.hands = projected.map((hand) => this.classifyHand(hand, pinches));
     this.onCursors?.(this.toCursors(this.hands), nowMs);
 
     if (this.mode === 'play') {
-      this.updateDraft(nowMs);
+      this.updateGrab(nowMs);
+      if (!this.grab.isActive) this.updateDraft(nowMs);
       this.detectPlucks(elapsedMs, nowMs);
-      this.detectErase();
     }
+    this.rememberPinches();
 
     const dtSeconds = elapsedMs / MS_PER_SECOND;
     for (const string of this.strings) string.update(dtSeconds);
+    this.removeGoneStrings();
     this.renderFrame();
 
     this.frameId = requestAnimationFrame(this.tick);
@@ -223,25 +228,10 @@ export class AeolusController {
     }));
   }
 
-  /** 捏合優先於三指併攏，兩者皆否則為指向（撥弦）。 */
-  private classifyHand(
-    hand: ProjectedHand,
-    pinches: ReadonlyMap<string, PinchState>,
-    erasers: ReadonlyMap<string, ThreeFingerState>,
-  ): SceneHand {
+  private classifyHand(hand: ProjectedHand, pinches: ReadonlyMap<string, PinchState>): SceneHand {
     const pinch = pinches.get(hand.id);
-    const eraser = erasers.get(hand.id);
-    const tip = hand.points[INDEX_FINGER_TIP] ?? { x: 0, y: 0 };
-    let mode: HandMode = 'point';
-    let cursor = tip;
-    if (pinch?.isPinching) {
-      mode = 'pinch';
-      cursor = pinch.point;
-    } else if (eraser?.isActive) {
-      mode = 'erase';
-      cursor = eraser.point;
-    }
-    return { ...hand, mode, cursor };
+    if (pinch?.isPinching) return { ...hand, mode: 'pinch', cursor: pinch.point };
+    return { ...hand, mode: 'point', cursor: hand.points[INDEX_FINGER_TIP] ?? { x: 0, y: 0 } };
   }
 
   private toCursors(hands: readonly SceneHand[]): HandCursor[] {
@@ -252,24 +242,68 @@ export class AeolusController {
     }));
   }
 
+  private get pinchingHands(): SceneHand[] {
+    return this.hands.filter((hand) => hand.mode === 'pinch');
+  }
+
+  private rememberPinches(): void {
+    this.pinchingLastFrame.clear();
+    for (const hand of this.pinchingHands) this.pinchingLastFrame.add(hand.id);
+  }
+
+  /**
+   * 單手捏住琴弦：
+   * - 只在「剛捏下」的那一幀判定抓取，捏著移動經過琴弦不會誤抓。
+   * - 抓取中另一手也捏合 → 取消抓取（彈回），交給雙手建立琴弦。
+   * - 放開（超過緩衝時間）→ 依位置與手速決定刪除或彈回。
+   */
+  private updateGrab(nowMs: number): void {
+    const pinching = this.pinchingHands;
+    const canvas = this.deps.renderer.viewport;
+
+    if (this.grab.isActive) {
+      if (pinching.length >= HANDS_REQUIRED_FOR_DRAFT) {
+        this.grab.cancel();
+        this.grabLostSinceMs = null;
+        return;
+      }
+      const holder = pinching.find((hand) => hand.id === this.grab.handId);
+      if (holder) {
+        this.grabLostSinceMs = null;
+        this.grab.move(holder.cursor, nowMs);
+        return;
+      }
+      this.grabLostSinceMs ??= nowMs;
+      if (nowMs - this.grabLostSinceMs < PINCH_RELEASE_GRACE_MS) return;
+      this.grabLostSinceMs = null;
+      if (this.grab.release(canvas)) this.notifyStringCount();
+      return;
+    }
+
+    if (pinching.length !== 1 || this.draft.isActive) return;
+    const hand = pinching[0];
+    if (this.pinchingLastFrame.has(hand.id)) return;
+    const target = this.grab.findGrabbable(this.strings, hand.cursor, canvas);
+    if (target) this.grab.begin(target, hand.id, hand.cursor, nowMs);
+  }
+
   /** 雙手捏合 → 更新預覽；放開（超過緩衝時間）→ 建立琴弦。 */
   private updateDraft(nowMs: number): void {
-    const anchors = this.hands
-      .filter((hand) => hand.mode === 'pinch')
+    const anchors = this.pinchingHands
       .map((hand) => hand.cursor)
       .slice(0, HANDS_REQUIRED_FOR_DRAFT)
       .sort((p, q) => p.x - q.x);
 
     if (anchors.length === HANDS_REQUIRED_FOR_DRAFT) {
-      this.pinchLostSinceMs = null;
+      this.draftLostSinceMs = null;
       this.draft.update(anchors[0], anchors[1], this.deps.renderer.viewport);
       return;
     }
 
     if (!this.draft.isActive) return;
-    this.pinchLostSinceMs ??= nowMs;
-    if (nowMs - this.pinchLostSinceMs < PINCH_RELEASE_GRACE_MS) return;
-    this.pinchLostSinceMs = null;
+    this.draftLostSinceMs ??= nowMs;
+    if (nowMs - this.draftLostSinceMs < PINCH_RELEASE_GRACE_MS) return;
+    this.draftLostSinceMs = null;
 
     const released = this.draft.release();
     if (released?.valid) this.createString(released, nowMs);
@@ -285,8 +319,11 @@ export class AeolusController {
     this.deps.audio.pluck({ frequency: note.frequency, velocity: CREATE_PLUCK_VELOCITY });
 
     this.strings.push(string);
-    if (this.strings.length > this.maxStrings) this.strings.shift();
-    this.onStringCountChange?.(this.strings.length);
+    const active = this.strings.filter((s) => !s.motion.isLeaving);
+    if (active.length > this.maxStrings) {
+      this.strings = this.strings.filter((s) => s !== active[0]);
+    }
+    this.notifyStringCount();
   }
 
   /** 長度對應到目前音階的音符：越長越低（如同真實琴弦）。 */
@@ -297,51 +334,43 @@ export class AeolusController {
     return { note: notes[index], pitch: lastIndex > 0 ? index / lastIndex : 0 };
   }
 
-  /** 指向模式的手：食指軌跡穿越琴弦即撥奏。 */
+  /**
+   * 指向模式的手：食指軌跡穿越琴弦即撥奏。
+   * 不在指向模式的手會清除上一幀紀錄，重新開始時不會因瞬移誤觸。
+   */
   private detectPlucks(elapsedMs: number, nowMs: number): void {
     const canvas = this.deps.renderer.viewport;
-    this.trackMotion(this.previousTips, 'point', (previous, current) => {
-      if (elapsedMs <= 0) return;
-      for (const string of this.strings) {
-        const event = string.tryPluck(previous, current, canvas, elapsedMs, nowMs);
-        if (event) {
-          this.deps.audio.pluck({ frequency: event.note.frequency, velocity: event.velocity });
+    const seen = new Set<string>();
+
+    for (const hand of this.hands) {
+      if (hand.mode !== 'point') continue;
+      seen.add(hand.id);
+      const previous = this.previousTips.get(hand.id);
+      if (previous && elapsedMs > 0) {
+        for (const string of this.strings) {
+          const event = string.tryPluck(previous, hand.cursor, canvas, elapsedMs, nowMs);
+          if (event) {
+            this.deps.audio.pluck({ frequency: event.note.frequency, velocity: event.velocity });
+          }
         }
       }
-    });
+      this.previousTips.set(hand.id, hand.cursor);
+    }
+
+    for (const id of this.previousTips.keys()) {
+      if (!seen.has(id)) this.previousTips.delete(id);
+    }
   }
 
-  /** 三指併攏的手：軌跡穿越的琴弦全部刪除。 */
-  private detectErase(): void {
-    const canvas = this.deps.renderer.viewport;
-    this.trackMotion(this.previousErasePoints, 'erase', (previous, current) => {
-      const remaining = this.strings.filter((s) => !s.isCrossedBy(previous, current, canvas));
-      if (remaining.length === this.strings.length) return;
-      this.strings = remaining;
-      this.onStringCountChange?.(remaining.length);
-    });
+  private removeGoneStrings(): void {
+    if (this.strings.some((s) => s.motion.isGone)) {
+      this.strings = this.strings.filter((s) => !s.motion.isGone);
+    }
   }
 
-  /**
-   * 對指定模式的手，以「上一幀 → 這一幀」的游標軌跡呼叫 onMove。
-   * 不在該模式的手會清除上一幀紀錄，切換模式或重新入鏡時不會因瞬移誤觸。
-   */
-  private trackMotion(
-    previousPoints: Map<string, Point>,
-    mode: HandMode,
-    onMove: (previous: Point, current: Point) => void,
-  ): void {
-    const seen = new Set<string>();
-    for (const hand of this.hands) {
-      if (hand.mode !== mode) continue;
-      seen.add(hand.id);
-      const previous = previousPoints.get(hand.id);
-      if (previous) onMove(previous, hand.cursor);
-      previousPoints.set(hand.id, hand.cursor);
-    }
-    for (const id of previousPoints.keys()) {
-      if (!seen.has(id)) previousPoints.delete(id);
-    }
+  /** 正在飛出的琴弦視為已刪除，不計入數量。 */
+  private notifyStringCount(): void {
+    this.onStringCountChange?.(this.strings.filter((s) => !s.motion.isLeaving).length);
   }
 
   private buildDraftVisual(): DraftVisual | null {
@@ -351,13 +380,23 @@ export class AeolusController {
     return { a: snapshot.a, b: snapshot.b, valid: snapshot.valid, pitch, label: note.name };
   }
 
+  private buildDeleteZone(canvas: Size): DeleteZoneVisual | null {
+    if (!this.grab.isActive) return null;
+    return { size: this.grab.edgeZoneSize(canvas), armed: this.grab.isArmed(canvas) };
+  }
+
   private renderFrame(): void {
     const canvas = this.deps.renderer.viewport;
+    const deleteZone = this.buildDeleteZone(canvas);
+    const grabbed = this.grab.string;
+    const grabbedHighlight: StringHighlight = deleteZone?.armed ? 'doomed' : 'held';
+
     this.deps.renderer.render({
       video: this.video,
       hands: this.hands,
-      strings: this.strings.map((s) => s.toVisual(canvas)),
+      strings: this.strings.map((s) => s.toVisual(canvas, s === grabbed ? grabbedHighlight : 'none')),
       draft: this.buildDraftVisual(),
+      deleteZone,
       showSkeleton: this.showSkeleton,
       showCursors: this.mode === 'play',
     });

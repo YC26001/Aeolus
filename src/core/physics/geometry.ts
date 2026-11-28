@@ -4,6 +4,15 @@ import type { Point } from '../types';
 export const cross = (a: Point, b: Point, p: Point): number =>
   (b.x - a.x) * (p.y - a.y) - (b.y - a.y) * (p.x - a.x);
 
+/** 點 p 到線段 a→b 的最短距離。 */
+export const distanceToSegment = (p: Point, a: Point, b: Point): number => {
+  const abx = b.x - a.x;
+  const aby = b.y - a.y;
+  const lengthSq = abx * abx + aby * aby;
+  const t = lengthSq === 0 ? 0 : Math.min(1, Math.max(0, ((p.x - a.x) * abx + (p.y - a.y) * aby) / lengthSq));
+  return Math.hypot(p.x - (a.x + abx * t), p.y - (a.y + aby * t));
+};
+
 export interface SegmentCrossing {
   /** 移動後位於琴弦哪一側（+1 / -1），用於震動方向。 */
   readonly side: number;

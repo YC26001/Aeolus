@@ -59,7 +59,7 @@ export const AeolusStage = ({
               <dt className="text-slate-300">撥奏</dt>
               <dd>食指劃過琴弦，越長音越低</dd>
               <dt className="text-slate-300">刪除</dt>
-              <dd>三指併攏劃過琴弦</dd>
+              <dd>單手捏住琴弦，甩出或拖到畫面邊緣</dd>
               <dt className="text-slate-300">設定</dt>
               <dd>食指停在右下角按鈕 2 秒，捏合即點擊</dd>
             </dl>
