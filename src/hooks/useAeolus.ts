@@ -29,6 +29,7 @@ export const useAeolus = () => {
   const stageRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const videoRef = useRef<HTMLVideoElement>(null);
+  const cursorLayerRef = useRef<HTMLDivElement>(null);
   const controllerRef = useRef<AeolusController | null>(null);
   const bridgeRef = useRef<GesturePointerBridge | null>(null);
   const modelFailedRef = useRef(false);
@@ -48,9 +49,10 @@ export const useAeolus = () => {
   useEffect(() => {
     const stage = stageRef.current;
     const canvas = canvasRef.current;
-    if (!stage || !canvas) return;
+    const cursorLayer = cursorLayerRef.current;
+    if (!stage || !canvas || !cursorLayer) return;
 
-    const bridge = new GesturePointerBridge(stage, {
+    const bridge = new GesturePointerBridge(stage, cursorLayer, {
       dwellMs: DWELL_MS,
       onSlide: (id, ratio) => {
         if (id === VOLUME_SLIDER_ID) setVolume(Math.round(ratio * VOLUME_PRECISION) / VOLUME_PRECISION);
@@ -163,7 +165,7 @@ export const useAeolus = () => {
   const clearStrings = useCallback(() => controllerRef.current?.clearStrings(), []);
 
   return {
-    refs: { stageRef, canvasRef, videoRef },
+    refs: { stageRef, canvasRef, videoRef, cursorLayerRef },
     status,
     error,
     start,

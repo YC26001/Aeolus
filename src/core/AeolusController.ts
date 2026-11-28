@@ -359,6 +359,7 @@ export class AeolusController {
       strings: this.strings.map((s) => s.toVisual(canvas)),
       draft: this.buildDraftVisual(),
       showSkeleton: this.showSkeleton,
+      showCursors: this.mode === 'play',
     });
   }
 }

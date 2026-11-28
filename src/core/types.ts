@@ -79,4 +79,6 @@ export interface Scene {
   readonly strings: readonly StringVisual[];
   readonly draft: DraftVisual | null;
   readonly showSkeleton: boolean;
+  /** 選單模式時由介面層在最上層畫游標，畫布不重複繪製。 */
+  readonly showCursors: boolean;
 }

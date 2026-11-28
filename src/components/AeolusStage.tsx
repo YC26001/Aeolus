@@ -53,12 +53,16 @@ export const AeolusStage = ({
             <p className="mt-3 text-sm tracking-wide text-slate-400">
               手勢偵測虛擬風弦琴
             </p>
-            <ul className="mt-4 space-y-1 text-xs text-slate-400">
-              <li>🤏 雙手捏合、拉開、放開，就會出現一條琴弦</li>
-              <li>☝️ 食指劃過琴弦撥奏，琴弦越長音越低</li>
-              <li>🖐️ 食指、中指、無名指併攏劃過琴弦即可刪除</li>
-              <li>⚙️ 食指停在設定鈕上 2 秒開啟，設定中捏合＝點擊</li>
-            </ul>
+            <dl className="mt-6 grid grid-cols-[auto_1fr] gap-x-4 gap-y-1.5 text-left text-xs text-slate-400">
+              <dt className="text-slate-300">建立</dt>
+              <dd>雙手捏合，拉開後放開</dd>
+              <dt className="text-slate-300">撥奏</dt>
+              <dd>食指劃過琴弦，越長音越低</dd>
+              <dt className="text-slate-300">刪除</dt>
+              <dd>三指併攏劃過琴弦</dd>
+              <dt className="text-slate-300">設定</dt>
+              <dd>食指停在右下角按鈕 2 秒，捏合即點擊</dd>
+            </dl>
 
             <div className="mt-10 min-h-12 w-full" aria-live="polite">
               {error ? (

@@ -176,7 +176,7 @@ export class CanvasRenderer implements IRenderer {
 
     for (const hand of scene.hands) {
       if (scene.showSkeleton) this.drawSkeleton(hand);
-      this.drawCursor(hand);
+      if (scene.showCursors) this.drawCursor(hand);
     }
   }
 

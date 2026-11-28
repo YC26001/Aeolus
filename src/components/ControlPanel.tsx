@@ -96,7 +96,7 @@ const PanelControls = ({ settings }: ControlPanelProps) => (
     </div>
 
     <p className="text-center text-xs leading-relaxed text-slate-500">
-      🤏 捏合＝點擊 · 捏住音量條左右拖動 · 捏合空白處或再次停留在 ⚙️ 上關閉
+      捏合即點擊，捏住音量條可拖動，捏合空白處關閉
     </p>
   </div>
 );
@@ -139,6 +139,7 @@ export const ControlPanel = ({ settings }: ControlPanelProps) => {
     <>
       <div
         data-gesture={isPanelOpen ? 'press' : undefined}
+        data-gesture-snap="false"
         className={`absolute inset-0 z-30 bg-black/30 transition-opacity ${
           isPanelOpen ? 'opacity-100' : 'pointer-events-none opacity-0'
         }`}
