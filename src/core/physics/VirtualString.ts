@@ -1,5 +1,6 @@
 import type { Note } from '../constants/scales';
 import type { NormalizedPoint, Point, Size, StringVisual } from '../types';
+import { segmentCrossing } from './geometry';
 
 /** 琴弦物理參數。可由外部注入以調整手感。 */
 export interface StringPhysicsConfig {
@@ -40,10 +41,6 @@ export interface PluckEvent {
 const clamp = (value: number, min: number, max: number): number =>
   Math.min(max, Math.max(min, value));
 
-/** 2D 外積 (b - a) × (p - a)，正負號代表 p 在線段 ab 的哪一側。 */
-const cross = (a: Point, b: Point, p: Point): number =>
-  (b.x - a.x) * (p.y - a.y) - (b.y - a.y) * (p.x - a.x);
-
 /**
  * 單根虛擬琴弦：任意角度的線段。端點以「畫布寬高比例」儲存（不寫死像素），
  * 畫布縮放或旋轉後仍落在相對位置。負責穿越判定與阻尼震動計算。
@@ -83,10 +80,13 @@ export class VirtualString {
     this.ignoreUntilMs = nowMs + guardMs;
   }
 
-  /**
-   * 判斷指尖從 previous 移到 current 的軌跡是否穿越此弦（線段相交）。
-   * 以兩組外積正負號判定，因此快速揮動跳過弦也能偵測到。
-   */
+  /** 軌跡 previous→current 是否穿越此弦（不改變狀態，用於刪除判定）。 */
+  isCrossedBy(previous: Point, current: Point, canvas: Size): boolean {
+    const { a, b } = this.getEndpoints(canvas);
+    return segmentCrossing(a, b, previous, current) !== null;
+  }
+
+  /** 判斷指尖從 previous 移到 current 的軌跡是否穿越此弦，穿越則激發震動。 */
   tryPluck(
     previous: Point,
     current: Point,
@@ -96,14 +96,8 @@ export class VirtualString {
   ): PluckEvent | null {
     if (nowMs < this.ignoreUntilMs) return null;
     const { a, b } = this.getEndpoints(canvas);
-
-    const sideBefore = cross(a, b, previous);
-    const sideAfter = cross(a, b, current);
-    if (sideBefore === 0 || sideBefore > 0 === sideAfter > 0) return null;
-
-    const endA = cross(previous, current, a);
-    const endB = cross(previous, current, b);
-    if (endA > 0 === endB > 0) return null;
+    const crossing = segmentCrossing(a, b, previous, current);
+    if (!crossing) return null;
 
     this.ignoreUntilMs = nowMs + this.physics.retriggerCooldownMs;
 
@@ -115,10 +109,9 @@ export class VirtualString {
       this.physics.maxAmplitude * MIN_PLUCK_AMPLITUDE_RATIO,
       this.physics.maxAmplitude,
     );
-    this.direction = Math.sign(sideAfter) || 1;
+    this.direction = crossing.side;
     this.phase = 0;
-    // 交點在 a→b 上的參數 t：外積對 t 線性，解 endA + t(endB - endA) = 0。
-    this.pluckRatio = clamp(endA / (endA - endB), 0, 1);
+    this.pluckRatio = clamp(crossing.t, 0, 1);
 
     return {
       note: this.note,

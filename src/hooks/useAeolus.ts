@@ -5,10 +5,16 @@ import { DEFAULT_SCALE_ID, findScale } from '../core/constants/scales';
 import { CanvasRenderer } from '../core/renderer/CanvasRenderer';
 import { CameraError, CameraSource } from '../core/vision/CameraSource';
 import { MediaPipeTracker } from '../core/vision/MediaPipeTracker';
+import { GesturePointerBridge } from '../ui/GesturePointerBridge';
 
 export type AeolusStatus = 'loading-model' | 'ready' | 'starting' | 'running' | 'error';
 
+export const VOLUME_SLIDER_ID = 'volume';
+
 const DEFAULT_VOLUME = 0.7;
+/** 食指停留多久觸發設定按鈕。 */
+export const DWELL_MS = 2000;
+const VOLUME_PRECISION = 100;
 const MODEL_LOAD_ERROR = '手部偵測模型載入失敗，請檢查網路連線後重新整理。';
 const AUDIO_ERROR = '無法啟動音效，請確認瀏覽器支援 Web Audio。';
 
@@ -17,13 +23,14 @@ const toMessage = (error: unknown): string =>
 
 /**
  * React 與 AeolusController 的橋接層。
- * 控制器存在 useRef 中；React state 只保存低頻 UI 狀態。
+ * 控制器與手勢介面橋接器存在 useRef 中；React state 只保存低頻 UI 狀態。
  */
 export const useAeolus = () => {
   const stageRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const videoRef = useRef<HTMLVideoElement>(null);
   const controllerRef = useRef<AeolusController | null>(null);
+  const bridgeRef = useRef<GesturePointerBridge | null>(null);
   const modelFailedRef = useRef(false);
 
   const [status, setStatus] = useState<AeolusStatus>('loading-model');
@@ -43,6 +50,14 @@ export const useAeolus = () => {
     const canvas = canvasRef.current;
     if (!stage || !canvas) return;
 
+    const bridge = new GesturePointerBridge(stage, {
+      dwellMs: DWELL_MS,
+      onSlide: (id, ratio) => {
+        if (id === VOLUME_SLIDER_ID) setVolume(Math.round(ratio * VOLUME_PRECISION) / VOLUME_PRECISION);
+      },
+    });
+    bridgeRef.current = bridge;
+
     const settings = initialSettings.current;
     const controller = new AeolusController(
       {
@@ -52,7 +67,10 @@ export const useAeolus = () => {
         camera: new CameraSource(),
       },
       findScale(settings.scaleId),
-      { onStringCountChange: setStringCount },
+      {
+        onStringCountChange: setStringCount,
+        onCursors: (cursors, nowMs) => bridge.update(cursors, nowMs),
+      },
     );
     controller.setVolume(settings.volume);
     controller.setShowSkeleton(settings.showSkeleton);
@@ -88,7 +106,9 @@ export const useAeolus = () => {
       window.removeEventListener('resize', handleResize);
       window.removeEventListener('orientationchange', handleResize);
       controller.dispose();
+      bridge.dispose();
       controllerRef.current = null;
+      bridgeRef.current = null;
     };
   }, []);
 
@@ -103,6 +123,12 @@ export const useAeolus = () => {
   useEffect(() => {
     controllerRef.current?.setShowSkeleton(showSkeleton);
   }, [showSkeleton]);
+
+  // 設定開啟時：不建立／撥奏／刪除琴弦，捏合改為點擊介面。
+  useEffect(() => {
+    controllerRef.current?.setInteractionMode(isPanelOpen ? 'menu' : 'play');
+    bridgeRef.current?.setMenuOpen(isPanelOpen);
+  }, [isPanelOpen]);
 
   /** 必須直接綁定在 onClick：音效解鎖需在同步事件內完成。 */
   const start = useCallback(() => {

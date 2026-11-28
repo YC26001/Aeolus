@@ -2,8 +2,10 @@
 
 用前鏡頭追蹤手部骨架，以手勢演奏虛擬琴弦。純前端，影像只在本機處理。
 
-- **建立琴弦**：畫面一開始沒有琴弦。雙手各自捏合（拇指＋食指）並拉開會顯示預覽，放開後琴弦就固定在該位置（任意角度）。長度對應目前音階的音符，越長越低。
-- **撥奏**：食指劃過任一琴弦發聲。最多 12 條，可在控制面板清除。
+- **建立琴弦**：畫面一開始沒有琴弦。雙手各自捏合（拇指＋食指）並拉開會顯示預覽，放開後琴弦就固定在該位置（任意角度）。長度對應目前音階的音符，越長越低；長度以「該方向能拉到的最長距離」為基準，直向手機橫拉也能涵蓋完整音域。
+- **撥奏**：食指劃過任一琴弦發聲。最多 12 條。
+- **刪除**：食指、中指、無名指伸直併攏劃過琴弦，即刪除該弦。
+- **設定**：食指停在右下角 ⚙️ 上 2 秒開啟（也可直接點擊）。設定開啟時不會建立／撥奏琴弦，捏合＝點擊、捏住音量條可拖動、捏合空白處關閉。
 
 **技術**：React + TypeScript + Vite · Tailwind CSS · MediaPipe HandLandmarker · Web Audio API · Canvas 2D
 
@@ -25,10 +27,11 @@ src/core/            純 TypeScript，所有 60fps 狀態都在這裡（不進 R
 ├── constants/       手部節點常數、音階頻率表
 ├── audio/           WebAudioSynth：三角波 + 泛音 + 指數衰減撥弦音
 ├── vision/          MediaPipeTracker、CameraSource
-├── gestures/        PinchDetector（以手掌尺寸正規化的捏合判定，含遲滯）、StringDraft（拉弦預覽）
-├── physics/         VirtualString：比例座標線段、指尖軌跡與琴弦的線段相交判定、阻尼震動
+├── gestures/        PinchDetector / ThreeFingerDetector（以手掌尺寸正規化，含遲滯）、StringDraft（拉弦預覽）
+├── physics/         VirtualString（比例座標線段、阻尼震動）、geometry（軌跡與琴弦的線段相交）
 ├── renderer/        CanvasRenderer：object-fit cover 換算、鏡像、骨架、貝茲琴弦
 └── AeolusController 依賴注入協調各模組
+src/ui/              GesturePointerBridge：手勢游標 → DOM（停留觸發、捏合點擊、拖動滑桿），直接寫 DOM 不經 React state
 src/hooks/useAeolus  以 useRef 持有控制器，只把低頻 UI 狀態放進 useState
 src/components/      AeolusStage（舞台 + 啟動遮罩）、ControlPanel（桌機浮動列 / 手機抽屜）
 ```

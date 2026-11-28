@@ -29,6 +29,25 @@ export interface ProjectedHand {
   readonly points: readonly Point[];
 }
 
+/** 手目前的操作模式：指向（撥弦）、捏合、三指併攏（刪除）。 */
+export type HandMode = 'point' | 'pinch' | 'erase';
+
+/** 主畫面演奏中，或設定面板開啟（手勢只用於操作介面）。 */
+export type InteractionMode = 'play' | 'menu';
+
+export interface SceneHand extends ProjectedHand {
+  readonly mode: HandMode;
+  /** 依模式而定的游標位置：指尖／捏合點／中指尖。 */
+  readonly cursor: Point;
+}
+
+/** 每幀輸出給介面層的手勢游標（畫布 CSS 像素座標）。 */
+export interface HandCursor {
+  readonly handId: string;
+  readonly point: Point;
+  readonly isPinching: boolean;
+}
+
 /** 渲染單根琴弦（任意角度線段）所需的唯讀快照。 */
 export interface StringVisual {
   readonly a: Point;
@@ -56,7 +75,7 @@ export interface DraftVisual {
 
 export interface Scene {
   readonly video: HTMLVideoElement | null;
-  readonly hands: readonly ProjectedHand[];
+  readonly hands: readonly SceneHand[];
   readonly strings: readonly StringVisual[];
   readonly draft: DraftVisual | null;
   readonly showSkeleton: boolean;

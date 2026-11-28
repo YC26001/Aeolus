@@ -56,6 +56,8 @@ export const AeolusStage = ({
             <ul className="mt-4 space-y-1 text-xs text-slate-400">
               <li>🤏 雙手捏合、拉開、放開，就會出現一條琴弦</li>
               <li>☝️ 食指劃過琴弦撥奏，琴弦越長音越低</li>
+              <li>🖐️ 食指、中指、無名指併攏劃過琴弦即可刪除</li>
+              <li>⚙️ 食指停在設定鈕上 2 秒開啟，設定中捏合＝點擊</li>
             </ul>
 
             <div className="mt-10 min-h-12 w-full" aria-live="polite">

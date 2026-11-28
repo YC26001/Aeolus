@@ -6,6 +6,7 @@ import type {
   Point,
   ProjectedHand,
   Scene,
+  SceneHand,
   Size,
   StringVisual,
 } from '../types';
@@ -67,12 +68,15 @@ export const projectNormalizedPoint = (
 const THEME = {
   background: '#05070d',
   videoDimming: 'rgba(5, 7, 13, 0.45)',
-  label: 'rgba(226, 240, 255, 0.85)',
+  label: 'rgba(240, 249, 255, 0.98)',
+  labelBackground: 'rgba(5, 7, 13, 0.7)',
   draftInvalid: 'rgba(148, 163, 184, 0.6)',
   skeletonLine: 'rgba(167, 139, 250, 0.85)',
   skeletonJoint: 'rgba(237, 233, 254, 0.95)',
   fingertip: '#f43f5e',
   fingertipGlow: 'rgba(244, 63, 94, 0.9)',
+  pinchCursor: 'rgba(125, 211, 252, 0.95)',
+  eraseCursor: 'rgba(251, 113, 133, 1)',
 } as const;
 
 /** 琴弦顏色依音高由天藍（低音）漸變到桃紅（高音）。 */
@@ -87,8 +91,13 @@ const STRING_GLOW_ACTIVE = 22;
 const ANCHOR_RADIUS = 3.5;
 /** 二次貝茲曲線中點位移為控制點偏移的一半，因此乘 2 讓峰值接近物理位移。 */
 const BEZIER_PEAK_COMPENSATION = 2;
-const LABEL_FONT = '600 12px ui-sans-serif, system-ui, sans-serif';
-const LABEL_OFFSET = 16;
+const LABEL_FONT_FAMILY = 'ui-sans-serif, system-ui, sans-serif';
+const STRING_LABEL_SIZE = 17;
+const DRAFT_LABEL_SIZE = 26;
+const LABEL_PADDING_X = 10;
+const LABEL_PADDING_Y = 6;
+/** 標籤中心距離琴弦的距離（加上標籤半高）。 */
+const LABEL_GAP = 12;
 
 const DRAFT_LINE_WIDTH = 2;
 const DRAFT_DASH = [10, 8];
@@ -99,6 +108,10 @@ const SKELETON_LINE_WIDTH = 2.5;
 const JOINT_RADIUS = 3;
 const FINGERTIP_RADIUS = 9;
 const FINGERTIP_GLOW = 24;
+const PINCH_CURSOR_RADIUS = 12;
+const ERASE_CURSOR_RADIUS = 18;
+const ERASE_CROSS_RATIO = 0.45;
+const CURSOR_LINE_WIDTH = 3;
 const FULL_CIRCLE = Math.PI * 2;
 
 const pitchColor = (pitch: number, alpha: number): string => {
@@ -163,7 +176,7 @@ export class CanvasRenderer implements IRenderer {
 
     for (const hand of scene.hands) {
       if (scene.showSkeleton) this.drawSkeleton(hand);
-      this.drawFingertip(hand);
+      this.drawCursor(hand);
     }
   }
 
@@ -230,7 +243,7 @@ export class CanvasRenderer implements IRenderer {
     }
 
     ctx.shadowBlur = 0;
-    this.drawLabel(string.label, a, b, normal);
+    this.drawLabel(string.label, a, b, normal, STRING_LABEL_SIZE);
     ctx.restore();
   }
 
@@ -261,23 +274,36 @@ export class CanvasRenderer implements IRenderer {
     }
 
     ctx.shadowBlur = 0;
-    if (draft.valid) this.drawLabel(draft.label, a, b, unitNormal(a, b));
+    if (draft.valid) this.drawLabel(draft.label, a, b, unitNormal(a, b), DRAFT_LABEL_SIZE);
     ctx.restore();
   }
 
-  /** 在弦中點、沿法向量偏移處標示音名（偏向畫面上方）。 */
-  private drawLabel(text: string, a: Point, b: Point, normal: Point): void {
+  /** 在弦中點、沿法向量偏移處（偏向畫面上方）以半透明底色標示音名。 */
+  private drawLabel(text: string, a: Point, b: Point, normal: Point, fontSize: number): void {
     const { ctx } = this;
+    ctx.font = `700 ${fontSize}px ${LABEL_FONT_FAMILY}`;
+    const boxWidth = ctx.measureText(text).width + LABEL_PADDING_X * 2;
+    const boxHeight = fontSize + LABEL_PADDING_Y * 2;
     const side = normal.y > 0 ? -1 : 1;
+    const distanceFromString = LABEL_GAP + boxHeight / 2;
+    const cx = (a.x + b.x) / 2 + normal.x * distanceFromString * side;
+    const cy = (a.y + b.y) / 2 + normal.y * distanceFromString * side;
+
+    ctx.fillStyle = THEME.labelBackground;
+    ctx.beginPath();
+    const left = cx - boxWidth / 2;
+    const top = cy - boxHeight / 2;
+    if (typeof ctx.roundRect === 'function') {
+      ctx.roundRect(left, top, boxWidth, boxHeight, boxHeight / 2);
+    } else {
+      ctx.rect(left, top, boxWidth, boxHeight);
+    }
+    ctx.fill();
+
     ctx.fillStyle = THEME.label;
-    ctx.font = LABEL_FONT;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillText(
-      text,
-      (a.x + b.x) / 2 + normal.x * LABEL_OFFSET * side,
-      (a.y + b.y) / 2 + normal.y * LABEL_OFFSET * side,
-    );
+    ctx.fillText(text, cx, cy);
   }
 
   private drawSkeleton(hand: ProjectedHand): void {
@@ -305,17 +331,50 @@ export class CanvasRenderer implements IRenderer {
     ctx.restore();
   }
 
-  private drawFingertip(hand: ProjectedHand): void {
-    const tip = hand.points[INDEX_FINGER_TIP];
-    if (!tip) return;
+  /** 依手勢模式繪製游標：紅點（撥弦）、藍環（捏合）、紅色 ✕ 圈（刪除）。 */
+  private drawCursor(hand: SceneHand): void {
     const { ctx } = this;
+    const { cursor } = hand;
     ctx.save();
-    ctx.fillStyle = THEME.fingertip;
-    ctx.shadowColor = THEME.fingertipGlow;
-    ctx.shadowBlur = FINGERTIP_GLOW;
-    ctx.beginPath();
-    ctx.arc(tip.x, tip.y, FINGERTIP_RADIUS, 0, FULL_CIRCLE);
-    ctx.fill();
+    switch (hand.mode) {
+      case 'point': {
+        const tip = hand.points[INDEX_FINGER_TIP] ?? cursor;
+        ctx.fillStyle = THEME.fingertip;
+        ctx.shadowColor = THEME.fingertipGlow;
+        ctx.shadowBlur = FINGERTIP_GLOW;
+        ctx.beginPath();
+        ctx.arc(tip.x, tip.y, FINGERTIP_RADIUS, 0, FULL_CIRCLE);
+        ctx.fill();
+        break;
+      }
+      case 'pinch': {
+        ctx.strokeStyle = THEME.pinchCursor;
+        ctx.lineWidth = CURSOR_LINE_WIDTH;
+        ctx.shadowColor = THEME.pinchCursor;
+        ctx.shadowBlur = FINGERTIP_GLOW;
+        ctx.beginPath();
+        ctx.arc(cursor.x, cursor.y, PINCH_CURSOR_RADIUS, 0, FULL_CIRCLE);
+        ctx.stroke();
+        break;
+      }
+      case 'erase': {
+        const r = ERASE_CURSOR_RADIUS;
+        const c = r * ERASE_CROSS_RATIO;
+        ctx.strokeStyle = THEME.eraseCursor;
+        ctx.lineWidth = CURSOR_LINE_WIDTH;
+        ctx.lineCap = 'round';
+        ctx.shadowColor = THEME.eraseCursor;
+        ctx.shadowBlur = FINGERTIP_GLOW;
+        ctx.beginPath();
+        ctx.arc(cursor.x, cursor.y, r, 0, FULL_CIRCLE);
+        ctx.moveTo(cursor.x - c, cursor.y - c);
+        ctx.lineTo(cursor.x + c, cursor.y + c);
+        ctx.moveTo(cursor.x + c, cursor.y - c);
+        ctx.lineTo(cursor.x - c, cursor.y + c);
+        ctx.stroke();
+        break;
+      }
+    }
     ctx.restore();
   }
 }
